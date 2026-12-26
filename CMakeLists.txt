@@ -75,7 +75,7 @@ if(WIN32)
 
     if(MSVC)
         target_link_libraries(FeatherWall PRIVATE d3dcompiler delayimp)
-        target_link_options(FeatherWall PRIVATE /DELAYLOAD:d3dcompiler_47.dll)
+        target_link_options(FeatherWall PRIVATE /DELAYLOAD:d3dcompiler_47.dll /MANIFEST:NO)
         target_compile_options(FeatherWall PRIVATE /O2 /W4 /EHsc /utf-8)
         set_target_properties(FeatherWall PROPERTIES
             MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
