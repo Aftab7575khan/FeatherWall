@@ -7,6 +7,7 @@
 #include <sstream>
 
 #ifdef _WIN32
+#include <mutex>
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
@@ -103,7 +104,7 @@ void ScaleCropCoverBgra(
     }
 }
 
-bool SpawnSelfAndCapture(const std::wstring& args, std::string& outStdout) {
+bool SpawnSelfAndCapture(const std::wstring& args, std::string& outStdout, bool thumbnail = false) {
     outStdout.clear();
 
     wchar_t exePath[MAX_PATH]{};
@@ -113,6 +114,9 @@ bool SpawnSelfAndCapture(const std::wstring& args, std::string& outStdout) {
     sa.nLength = sizeof(sa);
     sa.bInheritHandle = TRUE;
 
+    // Pickers and the preview worker must not inherit one another's write handles.
+    static std::mutex spawnMutex;
+    std::unique_lock lock(spawnMutex);
     HANDLE readPipe = nullptr;
     HANDLE writePipe = nullptr;
     if (!CreatePipe(&readPipe, &writePipe, &sa, 0)) return false;
@@ -141,11 +145,21 @@ bool SpawnSelfAndCapture(const std::wstring& args, std::string& outStdout) {
         &pi);
 
     CloseHandle(writePipe);
+    lock.unlock();
     if (!created) {
         CloseHandle(readPipe);
         return false;
     }
 
+    // Thumbnail helpers only print one short line. Bound their lifetime before
+    // blocking on the pipe. Interactive pickers may stream many paths.
+    if (thumbnail && WaitForSingleObject(pi.hProcess, 15000) != WAIT_OBJECT_0) {
+        TerminateProcess(pi.hProcess, 1);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        CloseHandle(readPipe);
+        return false;
+    }
     char buf[1024];
     DWORD bytesRead = 0;
     while (ReadFile(readPipe, buf, sizeof(buf), &bytesRead, nullptr) && bytesRead > 0) {
@@ -405,12 +419,12 @@ bool GenerateThumbnailOutOfProcess(
 {
     std::wstring args = L"--make-thumb " + QuoteArg(Utf8ToWide(inputPathUtf8)) + L" " + QuoteArg(Utf8ToWide(outBmpPathUtf8));
     std::string out;
-    if (!SpawnSelfAndCapture(args, out)) {
+    if (!SpawnSelfAndCapture(args, out, true)) {
         return false;
     }
     int okThumb = 0;
     if (std::sscanf(out.c_str(), "%d %d %lf %lf %d",
-                    &outProbe.width, &outProbe.height, &outProbe.fps, &outProbe.durationSec, &okThumb) >= 4) {
+                    &outProbe.width, &outProbe.height, &outProbe.fps, &outProbe.durationSec, &okThumb) == 5 && okThumb) {
         return true;
     }
     return false;

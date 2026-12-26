@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <chrono>
 
 #ifndef WM_DPICHANGED
 #define WM_DPICHANGED 0x02E0
@@ -93,14 +94,13 @@ std::string FormatDuration(double sec) {
     return buf;
 }
 
-bool ContainsCaseInsensitive(const std::string& haystack, const char* needle) {
-    if (!needle || needle[0] == '\0') return true;
-    std::string n(needle);
-    auto toLow = [](unsigned char c) { return static_cast<char>(std::tolower(c)); };
-    std::string h = haystack;
-    std::transform(h.begin(), h.end(), h.begin(), toLow);
-    std::transform(n.begin(), n.end(), n.begin(), toLow);
-    return h.find(n) != std::string::npos;
+void EllipsizedText(const std::string& text, float width) {
+    ImVec2 start = ImGui::GetCursorScreenPos();
+    ImVec2 end(start.x + width, start.y + ImGui::GetTextLineHeight());
+    ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(), start, end, end.x, end.x,
+                              text.data(), text.data() + text.size(), nullptr);
+    ImGui::Dummy({width, ImGui::GetTextLineHeight()});
+    if (ImGui::IsItemHovered() && ImGui::CalcTextSize(text.c_str()).x > width) ImGui::SetTooltip("%s", text.c_str());
 }
 
 void DrawVectorNavIcon(ImDrawList* dl, ImVec2 c, float r, int tabIdx, ImU32 col) {
@@ -171,7 +171,7 @@ void DrawStarIcon(ImDrawList* dl, ImVec2 c, float r, bool filled, ImU32 col) {
         pts[i] = ImVec2(c.x + std::cos(a) * rad, c.y + std::sin(a) * rad);
     }
     if (filled) {
-        dl->AddConvexPolyFilled(pts, 10, col);
+        dl->AddConcavePolyFilled(pts, 10, col);
     } else {
         dl->AddPolyline(pts, 10, col, ImDrawFlags_Closed, 1.5f);
     }
@@ -180,19 +180,18 @@ void DrawStarIcon(ImDrawList* dl, ImVec2 c, float r, bool filled, ImU32 col) {
 bool VectorIconButton(const char* id, ImVec2 size, int kind, const ThemeColors& th, bool primary = false, bool activeState = false) {
     ImGui::PushID(id);
     ImVec2 p = ImGui::GetCursorScreenPos();
-    bool clicked = ImGui::InvisibleButton("##vbtn", size);
+    bool clicked = ImGui::InvisibleButton("##vbtn", size, ImGuiButtonFlags_EnableNav);
+    const char* tips[] = {"Previous wallpaper", activeState ? "Resume" : "Pause", "Next wallpaper",
+                          "Stop wallpaper", activeState ? "Unmute" : "Mute"};
+    ImGui::SetItemTooltip("%s", tips[kind]);
     bool hov = ImGui::IsItemHovered();
     ImDrawList* dl = ImGui::GetWindowDrawList();
 
     ImU32 bg = primary
-        ? ImGui::ColorConvertFloat4ToU32(hov ? th.accentHover : th.accent)
-        : ImGui::ColorConvertFloat4ToU32(hov ? th.controlHover : th.controlBg);
+        ? ImGui::ColorConvertFloat4ToU32(hov ? th.textMuted : th.textPrimary)
+        : ImGui::ColorConvertFloat4ToU32(hov ? th.controlHover : th.sidebar);
     dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), bg, size.y * 0.45f);
-    if (!primary) {
-        dl->AddRect(p, ImVec2(p.x + size.x, p.y + size.y), ImGui::ColorConvertFloat4ToU32(th.border), size.y * 0.45f);
-    }
-
-    ImU32 fg = primary ? IM_COL32(255, 255, 255, 255) : ImGui::ColorConvertFloat4ToU32(th.textPrimary);
+    ImU32 fg = ImGui::GetColorU32(primary ? th.canvas : th.textPrimary);
     ImVec2 c(p.x + size.x * 0.5f, p.y + size.y * 0.5f);
     float r = std::min(size.x, size.y) * 0.25f;
 
@@ -268,8 +267,7 @@ bool ToggleSwitch(const char* id, bool* v, const ThemeColors& th) {
     ImVec2 p = ImGui::GetCursorScreenPos();
     ImDrawList* dl = ImGui::GetWindowDrawList();
 
-    ImGui::InvisibleButton("##toggle", ImVec2(w, h));
-    bool clicked = ImGui::IsItemClicked();
+    bool clicked = ImGui::InvisibleButton("##toggle", ImVec2(w, h), ImGuiButtonFlags_EnableNav);
     if (clicked) *v = !*v;
     bool hovered = ImGui::IsItemHovered();
 
@@ -290,6 +288,8 @@ bool SettingRowToggle(const char* label, const char* desc, bool* v, const ThemeC
     ImGui::PushID(label);
     float avail = ImGui::GetContentRegionAvail().x;
     ImVec2 startPos = ImGui::GetCursorPos();
+    float switchW = ImGui::GetFrameHeight() * 0.74f * 1.85f;
+    ImGui::PushTextWrapPos(startPos.x + avail - switchW - ImGui::GetFontSize());
 
     ImGui::BeginGroup();
     if (fonts.semibold) ImGui::PushFont(fonts.semibold);
@@ -302,8 +302,8 @@ bool SettingRowToggle(const char* label, const char* desc, bool* v, const ThemeC
     }
     ImGui::EndGroup();
 
+    ImGui::PopTextWrapPos();
     float endY = ImGui::GetCursorPosY();
-    float switchW = ImGui::GetFrameHeight() * 0.74f * 1.85f;
     ImGui::SetCursorPos(ImVec2(startPos.x + std::max(40.0f, avail - switchW - 6.0f), startPos.y + 6.0f));
     bool changed = ToggleSwitch("##sw", v, th);
     ImGui::SetCursorPosY(std::max(endY, ImGui::GetCursorPosY()) + 5.0f);
@@ -449,9 +449,9 @@ void AppUI::ShowTrayContextMenu() {
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(fpsMenu), L"Frame Rate Cap");
 
     HMENU resMenu = CreatePopupMenu();
-    AppendMenuW(resMenu, MF_STRING | (cfg_.resolutionPreset == ResolutionPreset::Native ? MF_CHECKED : 0), ID_TRAY_RES_NATIVE, L"Native (100%)");
+    AppendMenuW(resMenu, MF_STRING | (cfg_.resolutionPreset == ResolutionPreset::Native ? MF_CHECKED : 0), ID_TRAY_RES_NATIVE, L"Native");
     AppendMenuW(resMenu, MF_STRING | (cfg_.resolutionPreset == ResolutionPreset::Cap1080p ? MF_CHECKED : 0), ID_TRAY_RES_1080, L"1080p Cap");
-    AppendMenuW(resMenu, MF_STRING | (cfg_.resolutionPreset == ResolutionPreset::Cap720p ? MF_CHECKED : 0), ID_TRAY_RES_720, L"720p Eco");
+    AppendMenuW(resMenu, MF_STRING | (cfg_.resolutionPreset == ResolutionPreset::Cap720p ? MF_CHECKED : 0), ID_TRAY_RES_720, L"720p");
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(resMenu), L"Render Resolution");
 
     AppendMenuW(menu, MF_STRING, ID_TRAY_TRIM, L"Trim RAM Now (Eco)");
@@ -549,13 +549,19 @@ LRESULT AppUI::HandleTrayHostProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
     }
 }
 
+float AppUI::UiScale() const {
+    // Keep a usable logical viewport on small screens and at high DPI.
+    float fit = std::floor(std::min(uiWidth_ / 690.0f, uiHeight_ / 465.0f) * 20) / 20;
+    return std::clamp(std::min(uiDpiScale_ * cfg_.uiScale, fit), 0.85f, 2.25f);
+}
+
 void AppUI::ApplyCurrentTheme() {
     if (uiHwnd_ && IsWindow(uiHwnd_)) {
         BOOL dark = cfg_.darkMode ? TRUE : FALSE;
         DwmSetWindowAttribute(uiHwnd_, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
     }
     if (!imguiReady_) return;
-    float totalScale = std::clamp(uiDpiScale_ * cfg_.uiScale, 0.85f, 2.25f);
+    float totalScale = UiScale();
     ApplyModernTheme(cfg_.darkMode, cfg_.accentR, cfg_.accentG, cfg_.accentB, totalScale);
 }
 
@@ -578,16 +584,19 @@ bool AppUI::OpenUiWindow() {
     wc.lpszClassName = kUiClassName;
     RegisterClassExW(&wc);
 
-    uiWidth_ = 1160;
-    uiHeight_ = 740;
+    RECT work{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    const int sx = work.right - work.left;
+    const int sy = work.bottom - work.top;
+    uiWidth_ = std::clamp(sx - 80, 700, 1160);
+    uiHeight_ = std::clamp(sy - 100, 470, 740);
 
     RECT wr{0, 0, uiWidth_, uiHeight_};
     AdjustWindowRect(&wr, WS_OVERLAPPEDWINDOW, FALSE);
 
-    int sx = GetSystemMetrics(SM_CXSCREEN);
-    int sy = GetSystemMetrics(SM_CYSCREEN);
-    int wx = std::max<int>(40, static_cast<int>(sx - (wr.right - wr.left)) / 2);
-    int wy = std::max<int>(40, static_cast<int>(sy - (wr.bottom - wr.top)) / 2);
+
+    int wx = work.left + std::max<int>(0, static_cast<int>(sx - (wr.right - wr.left)) / 2);
+    int wy = work.top + std::max<int>(0, static_cast<int>(sy - (wr.bottom - wr.top)) / 2);
 
     uiHwnd_ = CreateWindowExW(
         0,
@@ -656,7 +665,7 @@ bool AppUI::OpenUiWindow() {
     io.IniFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
 
-    LoadModernFonts(io, uiDpiScale_ * cfg_.uiScale, fonts_);
+    LoadModernFonts(io, UiScale(), fonts_);
     ImGui_ImplWin32_Init(uiHwnd_);
     ImGui_ImplDX11_Init(dev, ctx);
     if (!ImGui_ImplDX11_CreateDeviceObjects()) {
@@ -686,7 +695,11 @@ void AppUI::CloseUiWindow() {
     if (!uiHwnd_) return;
 
     KillTimer(uiHwnd_, 1);
+    if (savePending_) SaveConfigFile(GetConfigFilePathUtf8(), cfg_);
+    savePending_ = false;
     ClearThumbnailCache();
+    std::vector<size_t>().swap(filtered_);
+    filterDirty_ = true;
 
     if (imguiReady_) {
         engine_.Renderer().LockContext();
@@ -716,13 +729,23 @@ void AppUI::ResizeUiSwapChain(int w, int h) {
         engine_.Renderer().Device()->CreateRenderTargetView(bb.Get(), nullptr, uiRtv_.Put());
     }
     engine_.Renderer().UnlockContext();
+    const float previousScale = UiScale();
     uiWidth_ = w;
     uiHeight_ = h;
+    if (previousScale != UiScale()) {
+        fontRebuildPending_ = true;
+        themePending_ = true;
+    }
     uiDirty_ = true;
 }
 
 LRESULT AppUI::HandleWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
+        case WM_GETMINMAXINFO: {
+            auto* limits = reinterpret_cast<MINMAXINFO*>(lParam);
+            limits->ptMinTrackSize = {720, 520};
+            return 0;
+        }
         case WM_SIZE:
             if (wParam != SIZE_MINIMIZED) {
                 ResizeUiSwapChain(LOWORD(lParam), HIWORD(lParam));
@@ -740,7 +763,7 @@ LRESULT AppUI::HandleWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 suggested->bottom - suggested->top,
                 SWP_NOZORDER | SWP_NOACTIVATE);
             fontRebuildPending_ = true;
-            ApplyCurrentTheme();
+            themePending_ = true;
             uiDirty_ = true;
             return 0;
         }
@@ -837,6 +860,10 @@ int AppUI::RunMessageLoop() {
                 uiDirty_ = false;
                 if (uiFramesWarmup_ > 0) --uiFramesWarmup_;
                 RenderUiFrame();
+                if (hidePending_) {
+                    hidePending_ = false;
+                    HideToTray();
+                }
                 continue;
             }
         }
@@ -853,14 +880,19 @@ void AppUI::RenderUiFrame() {
         fontRebuildPending_ = false;
         ImGuiIO& io = ImGui::GetIO();
         io.Fonts->Clear();
-        LoadModernFonts(io, uiDpiScale_ * cfg_.uiScale, fonts_);
+        LoadModernFonts(io, UiScale(), fonts_);
         engine_.Renderer().LockContext();
         ImGui_ImplDX11_InvalidateDeviceObjects();
         ImGui_ImplDX11_CreateDeviceObjects();
         engine_.Renderer().UnlockContext();
     }
 
-    thumbGenBudgetPerRun_ = 1;
+    if (themePending_) {
+        themePending_ = false;
+        ApplyCurrentTheme();
+    }
+    CollectPreview();
+    loadsRemaining_ = 4;
 
     engine_.Renderer().LockContext();
     ImGui_ImplDX11_NewFrame();
@@ -871,6 +903,10 @@ void AppUI::RenderUiFrame() {
 
     DrawMainLayout();
 
+    if (savePending_ && !ImGui::IsAnyItemActive()) {
+        SaveConfigFile(GetConfigFilePathUtf8(), cfg_);
+        savePending_ = false;
+    }
     ImGui::Render();
 
     ThemeColors th = GetThemeColors(cfg_.darkMode, cfg_.accentR, cfg_.accentG, cfg_.accentB);
@@ -883,6 +919,15 @@ void AppUI::RenderUiFrame() {
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
     uiSwapChain_->Present(1, 0);
     engine_.Renderer().UnlockContext();
+
+    // Keep the visible set and a small buffer for scrolling back. ImGui holds
+    // raw texture pointers until RenderDrawData has consumed this frame.
+    if (thumbCache_.size() > 40) {
+        const int frame = ImGui::GetFrameCount();
+        std::erase_if(thumbCache_, [frame](const auto& pair) {
+            return pair.second.lastFrame < frame;
+        });
+    }
 }
 
 void AppUI::StepSmoothScroll(const char* scrollRegionId, float scale) {
@@ -928,75 +973,74 @@ void AppUI::ClearThumbnailCache() {
     thumbCache_.clear();
 }
 
+void AppUI::CollectPreview() {
+    if (!preview_.valid() || preview_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    auto result = preview_.get();
+    generatingId_.clear();
+    auto* entry = cfg_.FindWallpaper(result.id);
+    if (!entry || entry->path != result.path) return;
+    if (!result.success) {
+        // A missing codec or file should not launch a process on every redraw.
+        thumbCache_[result.id].lastFrame = ImGui::GetFrameCount();
+        return;
+    }
+    entry->thumbPath = result.bmp;
+    const auto& info = result.probe;
+    if (info.width > 0) entry->width = info.width;
+    if (info.height > 0) entry->height = info.height;
+    if (info.fps > 0) entry->fps = info.fps;
+    if (info.durationSec > 0) entry->durationSec = info.durationSec;
+    savePending_ = true;
+}
+
 void* AppUI::GetOrLoadThumbnailTex(const WallpaperEntry& entry) {
-    auto it = thumbCache_.find(entry.id);
-    if (it != thumbCache_.end()) {
-        return reinterpret_cast<void*>(it->second.Get());
+    const int frame = ImGui::GetFrameCount();
+    if (auto it = thumbCache_.find(entry.id); it != thumbCache_.end()) {
+        it->second.lastFrame = frame;
+        return it->second.texture.Get();
+    }
+    if (generatingId_ == entry.id) return nullptr;
+    if (loadsRemaining_ == 0) {
+        uiDirty_ = true;
+        return nullptr;
+    }
+    std::string bmp = entry.thumbPath.empty()
+        ? GetThumbCacheDirUtf8() + "\\" + entry.id + ".bmp" : entry.thumbPath;
+    if (GetFileAttributesW(Utf8ToWide(bmp).c_str()) != INVALID_FILE_ATTRIBUTES) {
+        --loadsRemaining_;
+        auto& item = thumbCache_[entry.id];
+        item.lastFrame = frame;
+        LoadBmpThumbnailToSrv(engine_.Renderer().Device(), bmp, item.texture);
+        return item.texture.Get();
     }
 
-    std::string bmpPath = entry.thumbPath;
-    if (bmpPath.empty()) {
-        bmpPath = GetThumbCacheDirUtf8() + "\\" + entry.id + ".bmp";
-    }
-
-    DWORD attr = GetFileAttributesW(Utf8ToWide(bmpPath).c_str());
-    if (attr == INVALID_FILE_ATTRIBUTES) {
-        if (thumbGenBudgetPerRun_ > 0) {
-            --thumbGenBudgetPerRun_;
-            MediaProbeInfo probe{};
-            if (GenerateThumbnailOutOfProcess(entry.path, bmpPath, probe)) {
-                if (auto* mut = cfg_.FindWallpaper(entry.id)) {
-                    mut->thumbPath = bmpPath;
-                    if (probe.width > 0) mut->width = probe.width;
-                    if (probe.height > 0) mut->height = probe.height;
-                    if (probe.fps > 0.0) mut->fps = probe.fps;
-                    if (probe.durationSec > 0.0) mut->durationSec = probe.durationSec;
-                    SaveConfigFile(GetConfigFilePathUtf8(), cfg_);
-                }
-                attr = GetFileAttributesW(Utf8ToWide(bmpPath).c_str());
-            }
-            uiDirty_ = true;
-        } else {
-            uiDirty_ = true;
-        }
-    }
-
-    if (attr != INVALID_FILE_ATTRIBUTES) {
-        ComPtr<ID3D11ShaderResourceView> srv;
-        if (LoadBmpThumbnailToSrv(engine_.Renderer().Device(), bmpPath, srv) && srv) {
-            void* raw = reinterpret_cast<void*>(srv.Get());
-            thumbCache_[entry.id] = std::move(srv);
-            return raw;
+    // Only start work for a currently visible card. Never queue a whole folder.
+    // The worker owns its inputs and never touches ImGui, D3D or the library.
+    if (!preview_.valid()) {
+        generatingId_ = entry.id;
+        try {
+            preview_ = std::async(std::launch::async, [job = PreviewResult{entry.id, entry.path, bmp}]() mutable {
+                job.success = GenerateThumbnailOutOfProcess(job.path, job.bmp, job.probe);
+                return job;
+            });
+        } catch (const std::system_error&) {
+            generatingId_.clear();
+            thumbCache_[entry.id].lastFrame = frame;
         }
     }
     return nullptr;
 }
 
 void AppUI::ImportPaths(const std::vector<std::string>& paths, bool activateFirst) {
-    std::string firstNewId;
-    bool changed = false;
-
-    for (const auto& path : paths) {
-        MediaKind kind = DetectMediaKindFromExtension(path);
-        if (kind == MediaKind::Unknown) continue;
-
-        if (auto* existing = cfg_.FindWallpaperByPath(path)) {
-            if (firstNewId.empty()) firstNewId = existing->id;
-            continue;
-        }
-
-        WallpaperEntry entry;
-        entry.id = MakeStableIdFromPath(path);
-        entry.name = ExtractFilenameStem(path);
-        entry.path = path;
-        entry.thumbPath = GetThumbCacheDirUtf8() + "\\" + entry.id + ".bmp";
-        entry.kind = kind;
-
-        if (firstNewId.empty()) firstNewId = entry.id;
-        cfg_.library.push_back(std::move(entry));
-        changed = true;
+    if (paths.empty()) return;
+    const size_t previousSize = cfg_.library.size();
+    const auto firstNewId = ImportMedia(cfg_, paths, GetThumbCacheDirUtf8());
+    const bool changed = previousSize != cfg_.library.size();
+    if (changed) {
+        filterDirty_ = true;
+        searchBuf_[0] = 0;
+        libFilter_ = LibFilter::All;
     }
-
     if (activateFirst && !firstNewId.empty()) {
         cfg_.activeWallpaperId = firstNewId;
         studioTargetId_ = firstNewId;
@@ -1029,7 +1073,7 @@ void AppUI::ApplyWallpaperById(const std::string& id) {
 }
 
 void AppUI::RemoveWallpaperById(const std::string& id) {
-    thumbCache_.erase(id);
+    filterDirty_ = true;
     bool wasActive = (cfg_.activeWallpaperId == id);
     cfg_.library.erase(
         std::remove_if(cfg_.library.begin(), cfg_.library.end(), [&](const WallpaperEntry& w) { return w.id == id; }),
@@ -1049,7 +1093,9 @@ void AppUI::RemoveWallpaperById(const std::string& id) {
 
 void AppUI::SaveAndPushConfig(bool reloadMedia) {
     cfg_.ClampAll();
-    SaveConfigFile(GetConfigFilePathUtf8(), cfg_);
+    // Keep playback live during slider drags. Persist once on release.
+    savePending_ = imguiReady_ && ImGui::IsAnyItemActive() && !reloadMedia;
+    if (!savePending_) SaveConfigFile(GetConfigFilePathUtf8(), cfg_);
     engine_.ApplyConfig(cfg_, reloadMedia);
 }
 
@@ -1064,14 +1110,14 @@ void AppUI::DrawMainLayout() {
                                  ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoBringToFrontOnFocus;
     ImGui::Begin("##FeatherRoot", nullptr, rootFlags);
 
-    float scale = std::clamp(uiDpiScale_ * cfg_.uiScale, 0.85f, 2.25f);
-    float sidebarW = std::round(234.0f * scale);
+    float scale = UiScale();
+    float sidebarW = std::round((vp->WorkSize.x < 890 * scale ? 66 : 215) * scale);
     float transportH = std::round(78.0f * scale);
     float contentH = std::max(140.0f, vp->WorkSize.y - transportH);
 
-    // Sidebar Rail
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f);
     ImGui::PushStyleColor(ImGuiCol_ChildBg, th.sidebar);
-    ImGui::BeginChild("##Sidebar", ImVec2(sidebarW, contentH), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::BeginChild("##Sidebar", ImVec2(sidebarW, contentH), ImGuiChildFlags_None);
     DrawSidebar(status, th);
     ImGui::EndChild();
     ImGui::PopStyleColor();
@@ -1081,11 +1127,14 @@ void AppUI::DrawMainLayout() {
     // Page Body (Non-scroll on Library so header/toolbar stay pinned, smooth single scroll on other tabs)
     bool libraryPinHeader = (activeTab_ == NavTab::Library);
     ImGuiWindowFlags bodyWinFlags = ImGuiWindowFlags_NoScrollWithMouse;
-    if (libraryPinHeader) bodyWinFlags |= ImGuiWindowFlags_NoScrollbar;
+    // Reserve the gutter before auto-sized sections measure their contents.
+    bodyWinFlags |= libraryPinHeader ? ImGuiWindowFlags_NoScrollbar : ImGuiWindowFlags_AlwaysVerticalScrollbar;
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg, th.canvas);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24.0f * scale, 20.0f * scale));
+    ImGui::PushID(static_cast<int>(activeTab_));
     ImGui::BeginChild("##PageBody", ImVec2(0, contentH), ImGuiChildFlags_AlwaysUseWindowPadding, bodyWinFlags);
+    ImGui::PopStyleVar(2);
     if (!libraryPinHeader) {
         StepSmoothScroll("PageBody", scale);
     }
@@ -1098,12 +1147,14 @@ void AppUI::DrawMainLayout() {
         case NavTab::Diagnostics: DrawDiagnosticsPage(status, th); break;
     }
     ImGui::EndChild();
-    ImGui::PopStyleVar();
+    ImGui::PopID();
     ImGui::PopStyleColor();
 
-    // Bottom Transport Bar
+    ImGui::SetCursorPosY(contentH);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f);
     ImGui::PushStyleColor(ImGuiCol_ChildBg, th.sidebar);
-    ImGui::BeginChild("##TransportBar", ImVec2(0, transportH), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::BeginChild("##TransportBar", ImVec2(0, transportH), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleVar();
     DrawTransportBar(status, th);
     ImGui::EndChild();
     ImGui::PopStyleColor();
@@ -1112,433 +1163,338 @@ void AppUI::DrawMainLayout() {
 }
 
 void AppUI::DrawSidebar(const EngineStatusSnapshot& status, const ThemeColors& th) {
-    float scale = std::clamp(uiDpiScale_ * cfg_.uiScale, 0.85f, 2.25f);
+    float scale = UiScale();
     ImDrawList* dl = ImGui::GetWindowDrawList();
 
-    ImGui::SetCursorPos(ImVec2(16 * scale, 16 * scale));
+    const bool compact = ImGui::GetWindowWidth() < 100 * scale;
+    const float inset = (compact ? 10 : 12) * scale;
+    const float width = ImGui::GetWindowWidth() - 2 * inset;
+    const float height = 40 * scale;
+    ImGui::SetCursorPos(ImVec2(inset, 20 * scale));
     ImGui::BeginGroup();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    DrawFeatherLogo(dl, {p.x + 22 * scale, p.y + 17 * scale}, 32 * scale, th);
+    if (!compact) {
+        ImGui::PushFont(fonts_.semibold);
+        dl->AddText({p.x + 48 * scale, p.y + 8 * scale}, ImGui::GetColorU32(th.textPrimary), "FeatherWall");
+        ImGui::PopFont();
+    }
+    ImGui::Dummy({width, 48 * scale});
 
-    // Brand Header with Feather Logo
-    ImVec2 logoPos = ImGui::GetCursorScreenPos();
-    float logoSz = 36.0f * scale;
-    DrawFeatherLogo(dl, ImVec2(logoPos.x + logoSz * 0.5f, logoPos.y + logoSz * 0.5f), logoSz, th);
-    ImGui::Dummy(ImVec2(logoSz + 4 * scale, logoSz));
-    ImGui::SameLine();
-    ImGui::BeginGroup();
-    if (fonts_.semibold) ImGui::PushFont(fonts_.semibold);
-    ImGui::TextColored(th.textPrimary, "FeatherWall");
-    if (fonts_.semibold) ImGui::PopFont();
-    bool isPaused = status.manuallyPaused || status.ecoPaused;
-    if (fonts_.caption) ImGui::PushFont(fonts_.caption);
-    ImGui::TextColored(isPaused ? th.warn : th.success, isPaused ? "PAUSED" : "LIVE ENGINE");
-    if (fonts_.caption) ImGui::PopFont();
-    ImGui::EndGroup();
-
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-
-    const char* labels[] = {"Home", "Studio", "Displays", "Performance", "Settings", "Diagnostics"};
-    float btnW = ImGui::GetContentRegionAvail().x - 16 * scale;
-    float btnH = 40.0f * scale;
-
+    const char* labels[] = {"Library", "Studio", "Displays", "Performance", "Settings", "Diagnostics"};
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {0, 3 * scale});
     for (int i = 0; i < 6; ++i) {
-        bool selected = (static_cast<int>(activeTab_) == i);
-        ImVec2 p = ImGui::GetCursorScreenPos();
-        ImGui::PushID(i);
-        if (ImGui::InvisibleButton("##nav", ImVec2(btnW, btnH))) {
+        if (i == 4) {
+            ImGui::Dummy({0, 9 * scale});
+            ImGui::Separator();
+            ImGui::Dummy({0, 9 * scale});
+        }
+        const bool selected = static_cast<int>(activeTab_) == i;
+        p = ImGui::GetCursorScreenPos();
+        if (ImGui::InvisibleButton(labels[i], {width, height}, ImGuiButtonFlags_EnableNav)) {
             activeTab_ = static_cast<NavTab>(i);
-            uiDirty_ = true;
             uiFramesWarmup_ = 4;
         }
-        bool hov = ImGui::IsItemHovered();
-        if (selected || hov) {
-            ImU32 bg = selected
-                ? ImGui::ColorConvertFloat4ToU32(ImVec4(th.accent.x, th.accent.y, th.accent.z, cfg_.darkMode ? 0.18f : 0.12f))
-                : ImGui::ColorConvertFloat4ToU32(th.controlBg);
-            dl->AddRectFilled(p, ImVec2(p.x + btnW, p.y + btnH), bg, 9.0f);
+        if (selected || ImGui::IsItemHovered()) {
+            dl->AddRectFilled(p, {p.x + width, p.y + height},
+                ImGui::GetColorU32(selected ? th.controlHover : th.controlBg), 11 * scale);
         }
-        if (selected) {
-            dl->AddRectFilled(
-                ImVec2(p.x, p.y + 9 * scale),
-                ImVec2(p.x + 3.5f * scale, p.y + btnH - 9 * scale),
-                ImGui::ColorConvertFloat4ToU32(th.accent),
-                2.0f);
-        }
-        ImU32 iconCol = selected ? ImGui::ColorConvertFloat4ToU32(th.accent) : ImGui::ColorConvertFloat4ToU32(th.textMuted);
-        ImU32 textCol = selected ? ImGui::ColorConvertFloat4ToU32(th.textPrimary) : ImGui::ColorConvertFloat4ToU32(th.textMuted);
-        DrawVectorNavIcon(dl, ImVec2(p.x + 20 * scale, p.y + btnH * 0.5f), 8.5f * scale, i, iconCol);
-        if (selected && fonts_.semibold) ImGui::PushFont(fonts_.semibold);
-        dl->AddText(ImVec2(p.x + 38 * scale, p.y + (btnH - ImGui::GetTextLineHeight()) * 0.5f), textCol, labels[i]);
-        if (selected && fonts_.semibold) ImGui::PopFont();
-        ImGui::PopID();
-    }
-
-    // Bottom RAM Budget Card
-    float availY = ImGui::GetContentRegionAvail().y;
-    float cardH = 128.0f * scale;
-    if (availY > cardH + 14 * scale) {
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + availY - cardH - 14 * scale);
-    }
-
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, th.card);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12 * scale, 10 * scale));
-    ImGui::BeginChild("##SideRamCard", ImVec2(btnW, cardH), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
-    {
-        double wsMb = status.metrics.workingSetMb;
-        ImVec4 healthCol = (wsMb < 35.0) ? th.success : (wsMb <= 50.0 ? th.warn : th.danger);
-        if (fonts_.caption) ImGui::PushFont(fonts_.caption);
-        ImGui::TextColored(th.textMuted, "Memory");
-        ImGui::SameLine();
-        ImGui::TextColored(healthCol, "%.1f / 50 MB", wsMb);
-        if (fonts_.caption) ImGui::PopFont();
-
-        float frac = static_cast<float>(std::clamp(wsMb / 50.0, 0.0, 1.0));
-        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, healthCol);
-        ImGui::ProgressBar(frac, ImVec2(-1, 8 * scale), "");
-        ImGui::PopStyleColor();
-
-        if (fonts_.caption) ImGui::PushFont(fonts_.caption);
-        ImGui::TextColored(th.textMuted, "CPU %.1f%%  |  %.0f FPS", status.metrics.cpuPercent, status.metrics.actualFps);
-        if (fonts_.caption) ImGui::PopFont();
-
-        if (ImGui::Button("Optimize RAM", ImVec2(-1, 28 * scale))) {
-            engine_.RequestTrimMemory(true);
+        DrawVectorNavIcon(dl, {p.x + 22 * scale, p.y + height / 2}, 11 * scale, i,
+                          ImGui::GetColorU32(th.textPrimary));
+        if (compact) {
+            ImGui::SetItemTooltip("%s", labels[i]);
+        } else {
+            ImGui::PushFont(selected ? fonts_.semibold : fonts_.body);
+            dl->AddText({p.x + 44 * scale, p.y + (height - ImGui::GetTextLineHeight()) / 2},
+                        ImGui::GetColorU32(th.textPrimary), labels[i]);
+            ImGui::PopFont();
         }
     }
-    ImGui::EndChild();
     ImGui::PopStyleVar();
-    ImGui::PopStyleColor();
-
+    if (!compact && ImGui::GetContentRegionAvail().y >= 105 * scale) {
+        ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 100 * scale);
+        ImGui::PushFont(fonts_.caption);
+        ImGui::TextColored(th.textMuted, "Memory   %.1f MB", status.metrics.workingSetMb);
+        ImGui::TextColored(th.textMuted, "CPU %.1f%%     %.0f fps", status.metrics.cpuPercent, status.metrics.actualFps);
+        ImGui::PopFont();
+        if (ImGui::Button("Free memory", {width, 34 * scale})) engine_.RequestTrimMemory(true);
+    }
     ImGui::EndGroup();
 }
 
 void AppUI::DrawLibraryPage(const EngineStatusSnapshot& status, const ThemeColors& th) {
-    float scale = std::clamp(uiDpiScale_ * cfg_.uiScale, 0.85f, 2.25f);
-    float availW = ImGui::GetContentRegionAvail().x;
-    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float scale = UiScale();
+    const float width = ImGui::GetContentRegionAvail().x;
+    const float left = ImGui::GetCursorPosX();
+    auto* dl = ImGui::GetWindowDrawList();
+    const bool empty = cfg_.library.empty();
 
-    // Top Home Header + Small Dark/Bright Mode Button right on the Home Page
-    ImGui::BeginGroup();
-    if (fonts_.title) ImGui::PushFont(fonts_.title);
-    ImGui::TextColored(th.textPrimary, "Wallpaper Library");
-    if (fonts_.title) ImGui::PopFont();
-    if (fonts_.caption) ImGui::PushFont(fonts_.caption);
-    ImGui::TextColored(th.textMuted, "%zu items  |  Drag & drop MP4, MKV, WebM, GIF, or Images", cfg_.library.size());
-    if (fonts_.caption) ImGui::PopFont();
-    ImGui::EndGroup();
+    ImGui::PushFont(fonts_.title);
+    ImGui::TextUnformatted("Library");
+    ImGui::PopFont();
+    if (!empty) {
+        ImGui::SameLine();
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 7 * scale);
+        ImGui::TextColored(th.textMuted, "%zu", cfg_.library.size());
+    }
 
-    // Right-aligned Theme Toggle + Add Buttons
-    float themeBtnW = 92.0f * scale;
-    float addBtnW = 118.0f * scale;
-    float folderBtnW = 104.0f * scale;
-    float totalRightW = themeBtnW + addBtnW + folderBtnW + 18 * scale;
-    if (availW > totalRightW + 220 * scale) {
-        ImGui::SameLine(ImGui::GetCursorPosX() + availW - totalRightW);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 20 * scale);
+    ImGui::SameLine(left + width - (empty ? 38 : 302) * scale);
+    ImVec2 pos = ImGui::GetCursorScreenPos();
+    if (ImGui::InvisibleButton("##theme", {38 * scale, 38 * scale}, ImGuiButtonFlags_EnableNav)) {
+        cfg_.darkMode = !cfg_.darkMode;
+        themePending_ = true;
+        savePending_ = true;
+        uiDirty_ = true;
+    }
+    ImGui::SetItemTooltip("Switch to %s mode", cfg_.darkMode ? "light" : "dark");
+    const ImVec2 center(pos.x + 19 * scale, pos.y + 19 * scale);
+    ImU32 bg = ImGui::GetColorU32(ImGui::IsItemHovered() ? th.controlBg : th.canvas);
+    dl->AddCircleFilled(center, 19 * scale, bg);
+    DrawSunMoonIcon(dl, center, 12 * scale, cfg_.darkMode, ImGui::GetColorU32(th.textPrimary), bg);
+
+    if (empty) {
+        const float top = ImGui::GetCursorPosY() + std::max(0.f, (ImGui::GetContentRegionAvail().y - 208 * scale) / 2);
+        ImGui::SetCursorPosY(top);
+        pos = ImGui::GetCursorScreenPos();
+        DrawFeatherLogo(dl, {pos.x + width / 2, pos.y + 26 * scale}, 52 * scale, th);
+        ImGui::Dummy({0, 58 * scale});
+        auto centered = [&](const char* label, ImFont* font, ImVec4 color) {
+            ImGui::PushFont(font);
+            ImGui::SetCursorPosX(left + (width - ImGui::CalcTextSize(label).x) / 2);
+            ImGui::TextColored(color, "%s", label);
+            ImGui::PopFont();
+        };
+        centered("Choose your first wallpaper", fonts_.title, th.textPrimary);
+        centered("Drop a video, GIF, image or folder here to get started.", fonts_.body, th.textMuted);
+        ImGui::Spacing();
+        ImGui::SetCursorPosX(left + (width - 256 * scale) / 2);
     } else {
-        ImGui::Spacing();
+        ImGui::SameLine(0, 8 * scale);
     }
-
-    // Small Theme Toggle Pill Button (Dark / Bright Mode) right on Home Page
-    {
-        ImVec2 tp = ImGui::GetCursorScreenPos();
-        ImVec2 tsz(themeBtnW, 34 * scale);
-        if (ImGui::InvisibleButton("##HomeThemeBtn", tsz)) {
-            cfg_.darkMode = !cfg_.darkMode;
-            ApplyCurrentTheme();
-            SaveAndPushConfig(false);
-            uiDirty_ = true;
-            uiFramesWarmup_ = 3;
-        }
-        bool hov = ImGui::IsItemHovered();
-        ImU32 bg = ImGui::ColorConvertFloat4ToU32(hov ? th.controlHover : th.controlBg);
-        dl->AddRectFilled(tp, ImVec2(tp.x + tsz.x, tp.y + tsz.y), bg, tsz.y * 0.5f);
-        dl->AddRect(tp, ImVec2(tp.x + tsz.x, tp.y + tsz.y), ImGui::ColorConvertFloat4ToU32(th.border), tsz.y * 0.5f);
-        DrawSunMoonIcon(
-            dl,
-            ImVec2(tp.x + 17 * scale, tp.y + tsz.y * 0.5f),
-            7.5f * scale,
-            cfg_.darkMode,
-            ImGui::ColorConvertFloat4ToU32(cfg_.darkMode ? ImVec4(0.98f, 0.78f, 0.30f, 1.0f) : th.accent),
-            bg);
-        const char* modeLbl = cfg_.darkMode ? "Bright" : "Dark";
-        dl->AddText(
-            ImVec2(tp.x + 31 * scale, tp.y + (tsz.y - ImGui::GetTextLineHeight()) * 0.5f),
-            ImGui::ColorConvertFloat4ToU32(th.textPrimary),
-            modeLbl);
-        if (hov) {
-            ImGui::SetTooltip("Switch between Dark and Bright mode");
-        }
+    if (ImGui::Button("Add folder", {108 * scale, 38 * scale})) {
+        auto folder = PickFolderOutOfProcess();
+        if (!folder.empty()) ImportPaths(ScanFolderForMedia(folder), cfg_.activeWallpaperId.empty());
     }
-
     ImGui::SameLine(0, 8 * scale);
-    ImGui::PushStyleColor(ImGuiCol_Button, th.accent);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, th.accentHover);
-    ImGui::PushStyleColor(ImGuiCol_Text, th.accentText);
-    if (ImGui::Button("+ Add Media", ImVec2(addBtnW, 34 * scale))) {
-        auto files = PickMediaFilesOutOfProcess();
-        if (!files.empty()) ImportPaths(files, cfg_.activeWallpaperId.empty());
+    ImGui::PushFont(fonts_.semibold);
+    ImGui::PushStyleColor(ImGuiCol_Button, th.textPrimary);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImLerp(th.textPrimary, th.canvas, .15f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImLerp(th.textPrimary, th.canvas, .25f));
+    ImGui::PushStyleColor(ImGuiCol_Text, th.canvas);
+    if (ImGui::Button("+  Add files", {140 * scale, 38 * scale})) {
+        ImportPaths(PickMediaFilesOutOfProcess(), cfg_.activeWallpaperId.empty());
     }
-    ImGui::PopStyleColor(3);
-
-    ImGui::SameLine(0, 8 * scale);
-    if (ImGui::Button("+ Folder", ImVec2(folderBtnW, 34 * scale))) {
-        std::string folder = PickFolderOutOfProcess();
-        if (!folder.empty()) {
-            auto files = ScanFolderForMedia(folder);
-            if (!files.empty()) ImportPaths(files, cfg_.activeWallpaperId.empty());
-        }
-    }
-
-    ImGui::Spacing();
-
-    // Active Wallpaper Quick Strip (with instant Resolution & Studio shortcuts)
-    if (const WallpaperEntry* act = cfg_.FindWallpaper(status.activeWallpaperId)) {
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, th.card);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14 * scale, 10 * scale));
-        ImGui::BeginChild("##HeroStrip", ImVec2(0, 58 * scale), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar);
-        {
-            if (fonts_.semibold) ImGui::PushFont(fonts_.semibold);
-            ImGui::TextColored(th.accent, "Active:");
-            ImGui::SameLine();
-            ImGui::TextColored(th.textPrimary, "%s", act->name.c_str());
-            if (fonts_.semibold) ImGui::PopFont();
-
-            ImGui::SameLine();
-            if (fonts_.caption) ImGui::PushFont(fonts_.caption);
-            char resStr[96];
-            if (status.activeRenderWidth > 0 && status.activeRenderHeight > 0) {
-                std::snprintf(
-                    resStr, sizeof(resStr), "Render %dx%d  |  %s",
-                    status.activeRenderWidth, status.activeRenderHeight,
-                    ResolutionPresetName(cfg_.resolutionPreset));
-            } else {
-                std::snprintf(resStr, sizeof(resStr), "%s", ResolutionPresetName(cfg_.resolutionPreset));
-            }
-            ImGui::TextColored(th.textMuted, "(%s)", resStr);
-            if (fonts_.caption) ImGui::PopFont();
-
-            float stripAvail = ImGui::GetContentRegionAvail().x;
-            if (stripAvail > 240 * scale) {
-                ImGui::SameLine(ImGui::GetWindowWidth() - 216 * scale);
-                if (ImGui::Button("Resolution", ImVec2(96 * scale, 32 * scale))) {
-                    activeTab_ = NavTab::Performance;
-                }
-                ImGui::SameLine();
-                if (ImGui::Button("Customize", ImVec2(96 * scale, 32 * scale))) {
-                    studioTargetId_ = act->id;
-                    activeTab_ = NavTab::Studio;
-                }
-            }
-        }
-        ImGui::EndChild();
+    ImGui::PopStyleColor(4);
+    ImGui::PopFont();
+    if (empty) {
         ImGui::PopStyleVar();
-        ImGui::PopStyleColor();
-        ImGui::Spacing();
-    }
-
-    // Search & Filter Bar
-    ImGui::SetNextItemWidth(240 * scale);
-    ImGui::InputTextWithHint("##Search", "Search wallpapers...", searchBuf_, sizeof(searchBuf_));
-    ImGui::SameLine();
-    const char* filterNames[] = {"All", "Videos", "Images", "Favorites"};
-    for (int f = 0; f < 4; ++f) {
-        if (f > 0) ImGui::SameLine(0, 6 * scale);
-        bool active = (static_cast<int>(libFilter_) == f);
-        if (active) {
-            ImGui::PushStyleColor(ImGuiCol_Button, th.accent);
-            ImGui::PushStyleColor(ImGuiCol_Text, th.accentText);
-        }
-        if (ImGui::Button(filterNames[f], ImVec2(0, 32 * scale))) {
-            libFilter_ = static_cast<LibFilter>(f);
-        }
-        if (active) ImGui::PopStyleColor(2);
-    }
-
-    ImGui::Spacing();
-
-    std::vector<size_t> visible;
-    for (size_t i = 0; i < cfg_.library.size(); ++i) {
-        const auto& w = cfg_.library[i];
-        if (!ContainsCaseInsensitive(w.name, searchBuf_)) continue;
-        if (libFilter_ == LibFilter::Videos && w.kind != MediaKind::Video) continue;
-        if (libFilter_ == LibFilter::Images && (w.kind != MediaKind::Image && w.kind != MediaKind::AnimatedGif)) continue;
-        if (libFilter_ == LibFilter::Favorites && !w.favorite) continue;
-        visible.push_back(i);
-    }
-
-    if (cfg_.library.empty()) {
-        ImGui::BeginChild("##EmptyDropZone", ImVec2(0, 260 * scale), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
-        ImGui::SetCursorPos(ImVec2(28 * scale, 56 * scale));
-        ImGui::BeginGroup();
-        if (fonts_.title) ImGui::PushFont(fonts_.title);
-        ImGui::TextColored(th.accent, "Welcome to FeatherWall");
-        if (fonts_.title) ImGui::PopFont();
-        ImGui::Spacing();
-        ImGui::TextWrapped("Drop any MP4, MKV, WebM, MOV, AVI, GIF, PNG, or JPG wallpaper here, or click '+ Add Media' above.");
-        ImGui::Spacing();
-        if (fonts_.caption) ImGui::PushFont(fonts_.caption);
-        ImGui::TextColored(th.textMuted, "Engineered for < 50 MB RAM with hardware DXVA2/D3D11 zero-copy decoding.");
-        if (fonts_.caption) ImGui::PopFont();
-        ImGui::EndGroup();
-        ImGui::EndChild();
         return;
     }
 
-    if (visible.empty()) {
-        ImGui::TextColored(th.textMuted, "No wallpapers match your filter.");
-        if (ImGui::Button("Reset Filter")) {
-            searchBuf_[0] = '\0';
+    ImGui::Spacing();
+    const char* filters[] = {"All", "Videos", "Images", "Favorites"};
+    float filterWidth = 0;
+    for (auto label : filters) filterWidth += ImGui::CalcTextSize(label).x + 26 * scale;
+    const bool clearing = searchBuf_[0] != 0;
+    ImGui::SetNextItemWidth(width - filterWidth - (clearing ? 56 : 16) * scale);
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_F, ImGuiInputFlags_RouteGlobal)) ImGui::SetKeyboardFocusHere();
+    bool resetScroll = ImGui::InputTextWithHint("##Search", "Search wallpapers", searchBuf_, sizeof(searchBuf_),
+                                               ImGuiInputTextFlags_EscapeClearsAll);
+    ImGui::SetItemTooltip("Search by name (Ctrl+F)");
+    if (clearing) {
+        ImGui::SameLine(0, 4 * scale);
+        if (ImGui::Button("\xC3\x97##Clear", {36 * scale, 0})) {
+            searchBuf_[0] = 0;
+            resetScroll = true;
+        }
+        ImGui::SetItemTooltip("Clear search");
+    }
+    for (int i = 0; i < 4; ++i) {
+        ImGui::SameLine(0, (i ? 0 : 16) * scale);
+        const bool selected = static_cast<int>(libFilter_) == i;
+        ImGui::PushStyleColor(ImGuiCol_Button, selected ? th.controlHover : th.canvas);
+        ImGui::PushStyleColor(ImGuiCol_Text, selected ? th.textPrimary : th.textMuted);
+        if (ImGui::Button(filters[i], {ImGui::CalcTextSize(filters[i]).x + 26 * scale, 0})) {
+            libFilter_ = static_cast<LibFilter>(i);
+            resetScroll = true;
+        }
+        ImGui::PopStyleColor(2);
+    }
+    ImGui::PopStyleVar();
+    ImGui::Spacing();
+
+    if (filterDirty_ || resetScroll) {
+        filtered_.clear();
+        for (size_t i = 0; i < cfg_.library.size(); ++i) {
+            if (MatchesWallpaper(cfg_.library[i], libFilter_, searchBuf_)) filtered_.push_back(i);
+        }
+        filterDirty_ = false;
+    }
+    if (filtered_.empty()) {
+        ImGui::TextUnformatted(libFilter_ == LibFilter::Favorites && !searchBuf_[0]
+            ? "Select the star beside a wallpaper to save it here." : "No matching wallpapers");
+        if (ImGui::Button("Show all wallpapers")) {
+            searchBuf_[0] = 0;
             libFilter_ = LibFilter::All;
+            filterDirty_ = true;
         }
+        activeScrollId_.clear();
         return;
     }
 
-    // Single Smooth Scrollable Library Grid
-    float gridAvailW = ImGui::GetContentRegionAvail().x;
-    float minCardW = 248.0f * scale;
-    int cols = std::max(1, static_cast<int>((gridAvailW + 14.0f * scale) / (minCardW + 14.0f * scale)));
-    float gap = 14.0f * scale;
-    float cardW = (gridAvailW - gap * (cols - 1) - 10.0f * scale) / static_cast<float>(cols);
-    float thumbH = cardW * (9.0f / 16.0f);
-    float cardH = thumbH + 94.0f * scale;
-
-    std::string pendingApply;
-    std::string pendingRemove;
-    std::string pendingStudio;
-
-    ImGui::BeginChild("##LibGridScroll", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollWithMouse);
+    std::string apply, edit;
+    bool confirm = false;
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, th.canvas);
+    if (resetScroll) {
+        activeScrollId_.clear();
+        ImGui::SetNextWindowScroll({0, 0});
+    }
+    ImGui::BeginChild("##LibGridScroll", {0, 0}, 0, ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleColor();
     StepSmoothScroll("LibGrid", scale);
-
-    for (size_t idx = 0; idx < visible.size(); ++idx) {
-        size_t libIdx = visible[idx];
-        WallpaperEntry& w = cfg_.library[libIdx];
-        bool isActive = (w.id == status.activeWallpaperId);
-
-        if (idx % static_cast<size_t>(cols) != 0) {
-            ImGui::SameLine(0.0f, gap);
-        }
-
-        ImGui::PushID(w.id.c_str());
-        if (isActive) {
-            ImGui::PushStyleColor(ImGuiCol_Border, th.accent);
-            ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 2.0f);
-        }
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8 * scale, 8 * scale));
-        ImGui::BeginChild("##Card", ImVec2(cardW, cardH), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-        {
-            ImVec2 thumbPos = ImGui::GetCursorScreenPos();
-            ImVec2 thumbSize(cardW - 16 * scale, thumbH);
-            void* tex = GetOrLoadThumbnailTex(w);
-            ImDrawList* cardDl = ImGui::GetWindowDrawList();
-            if (tex) {
-                cardDl->AddImageRounded(
-                    static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(tex)),
-                    thumbPos,
-                    ImVec2(thumbPos.x + thumbSize.x, thumbPos.y + thumbSize.y),
-                    ImVec2(0, 0), ImVec2(1, 1),
-                    IM_COL32(255, 255, 255, 255),
-                    8.0f);
-            } else {
-                cardDl->AddRectFilled(
-                    thumbPos,
-                    ImVec2(thumbPos.x + thumbSize.x, thumbPos.y + thumbSize.y),
-                    ImGui::ColorConvertFloat4ToU32(th.controlBg),
-                    8.0f);
-                const char* kindTxt = (w.kind == MediaKind::Video) ? "VIDEO" : (w.kind == MediaKind::AnimatedGif ? "GIF" : "IMAGE");
-                cardDl->AddText(ImVec2(thumbPos.x + 12 * scale, thumbPos.y + thumbSize.y * 0.45f), ImGui::ColorConvertFloat4ToU32(th.textMuted), kindTxt);
-            }
-
-            ImGui::InvisibleButton("##ThumbHit", thumbSize);
-            if (ImGui::IsItemClicked()) {
-                pendingApply = w.id;
-            }
-            if (ImGui::IsItemHovered()) {
-                cardDl->AddRectFilled(thumbPos, ImVec2(thumbPos.x + thumbSize.x, thumbPos.y + thumbSize.y), IM_COL32(0, 0, 0, 55), 8.0f);
-                cardDl->AddRect(thumbPos, ImVec2(thumbPos.x + thumbSize.x, thumbPos.y + thumbSize.y), ImGui::ColorConvertFloat4ToU32(th.accent), 8.0f, 0, 2.0f);
-            }
-
-            if (isActive) {
-                cardDl->AddRectFilled(
-                    ImVec2(thumbPos.x + 8 * scale, thumbPos.y + 8 * scale),
-                    ImVec2(thumbPos.x + 68 * scale, thumbPos.y + 28 * scale),
-                    ImGui::ColorConvertFloat4ToU32(th.accent),
-                    6.0f);
-                cardDl->AddText(ImVec2(thumbPos.x + 15 * scale, thumbPos.y + 10 * scale), IM_COL32(255, 255, 255, 255), "ACTIVE");
-            }
-
-            ImVec2 starCenter(thumbPos.x + thumbSize.x - 16 * scale, thumbPos.y + 16 * scale);
-            ImGui::SetCursorScreenPos(ImVec2(starCenter.x - 12 * scale, starCenter.y - 12 * scale));
-            if (ImGui::InvisibleButton("##FavBtn", ImVec2(24 * scale, 24 * scale))) {
-                w.favorite = !w.favorite;
-                SaveConfigFile(GetConfigFilePathUtf8(), cfg_);
-            }
-            cardDl->AddCircleFilled(starCenter, 11 * scale, IM_COL32(12, 16, 24, 185));
-            DrawStarIcon(cardDl, starCenter, 7.0f * scale, w.favorite, w.favorite ? IM_COL32(255, 200, 60, 255) : IM_COL32(215, 224, 240, 220));
-
-            ImGui::SetCursorPosY(thumbH + 14 * scale);
-            if (fonts_.semibold) ImGui::PushFont(fonts_.semibold);
-            ImGui::TextColored(th.textPrimary, "%s", w.name.c_str());
-            if (fonts_.semibold) ImGui::PopFont();
-
-            if (fonts_.caption) ImGui::PushFont(fonts_.caption);
-            char meta[96];
-            if (w.width > 0 && w.height > 0) {
-                if (w.kind == MediaKind::Video && w.durationSec > 0.0) {
-                    std::snprintf(meta, sizeof(meta), "%dx%d  |  %.0f fps  |  %s", w.width, w.height, w.fps > 0 ? w.fps : 30.0, FormatDuration(w.durationSec).c_str());
-                } else {
-                    std::snprintf(meta, sizeof(meta), "%dx%d  |  %s", w.width, w.height, w.kind == MediaKind::AnimatedGif ? "GIF" : "Image");
+    const float gap = std::round(18 * scale);
+    const float available = width - ImGui::GetStyle().ScrollbarSize - 4 * scale;
+    const int columns = std::max(1, int((available + gap) / (235 * scale + gap)));
+    const float cardW = std::floor((available + gap) / columns) - gap;
+    const float thumbH = std::round(cardW * 9 / 16);
+    const float stride = thumbH + std::round(74 * scale);
+    ImGuiListClipper rows;
+    rows.Begin((int(filtered_.size()) + columns - 1) / columns, stride);
+    while (rows.Step()) {
+        for (int row = rows.DisplayStart; row < rows.DisplayEnd; ++row) {
+            const ImVec2 start = ImGui::GetCursorScreenPos();
+            for (int col = 0; col < columns; ++col) {
+                const size_t index = row * columns + col;
+                if (index >= filtered_.size()) break;
+                auto& w = cfg_.library[filtered_[index]];
+                ImGui::PushID(w.id.c_str());
+                const ImVec2 p(start.x + col * (cardW + gap), start.y);
+                ImGui::SetCursorScreenPos(p);
+                const bool active = w.id == status.activeWallpaperId;
+                if (DrawLibraryCard(w, active, cardW, thumbH, th)) apply = w.id;
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {12 * scale, 10 * scale});
+                if (ImGui::BeginPopup("actions")) {
+                    if (ImGui::MenuItem("Apply")) apply = w.id;
+                    if (ImGui::MenuItem("Open in Studio")) edit = w.id;
+                    if (active && ImGui::MenuItem("Change resolution")) activeTab_ = NavTab::Performance;
+                    ImGui::Separator();
+                    if (ImGui::MenuItem("Remove from library")) {
+                        removeId_ = w.id;
+                        confirm = true;
+                    }
+                    ImGui::EndPopup();
                 }
-            } else {
-                std::snprintf(meta, sizeof(meta), "%s", w.kind == MediaKind::Video ? "Video" : (w.kind == MediaKind::AnimatedGif ? "GIF" : "Image"));
+                ImGui::PopStyleVar();
+                ImGui::PopID();
             }
-            ImGui::TextColored(th.textMuted, "%s", meta);
-            if (fonts_.caption) ImGui::PopFont();
-
-            float innerBtnW = (cardW - 30 * scale) / 3.0f;
-            if (isActive) {
-                ImGui::PushStyleColor(ImGuiCol_Button, th.accent);
-                ImGui::PushStyleColor(ImGuiCol_Text, th.accentText);
-                if (ImGui::Button("Active", ImVec2(innerBtnW, 27 * scale))) {
-                    pendingApply = w.id;
-                }
-                ImGui::PopStyleColor(2);
-            } else {
-                if (ImGui::Button("Apply", ImVec2(innerBtnW, 27 * scale))) {
-                    pendingApply = w.id;
-                }
-            }
-            ImGui::SameLine(0, 6 * scale);
-            if (ImGui::Button("Studio", ImVec2(innerBtnW, 27 * scale))) {
-                pendingStudio = w.id;
-            }
-            ImGui::SameLine(0, 6 * scale);
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, th.danger);
-            if (ImGui::Button("Remove", ImVec2(innerBtnW, 27 * scale))) {
-                pendingRemove = w.id;
-            }
-            ImGui::PopStyleColor();
+            ImGui::SetCursorScreenPos(start);
+            ImGui::Dummy({available, stride - ImGui::GetStyle().ItemSpacing.y});
         }
-        ImGui::EndChild();
-        ImGui::PopStyleVar();
-        if (isActive) {
-            ImGui::PopStyleVar();
-            ImGui::PopStyleColor();
-        }
-        ImGui::PopID();
     }
     ImGui::EndChild();
-
-    if (!pendingApply.empty()) ApplyWallpaperById(pendingApply);
-    if (!pendingStudio.empty()) {
-        studioTargetId_ = pendingStudio;
+    if (!apply.empty()) ApplyWallpaperById(apply);
+    if (!edit.empty()) {
+        studioTargetId_ = edit;
         activeTab_ = NavTab::Studio;
     }
-    if (!pendingRemove.empty()) RemoveWallpaperById(pendingRemove);
+
+    if (confirm) ImGui::OpenPopup("Remove wallpaper?");
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {22 * scale, 18 * scale});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 16 * scale);
+    if (ImGui::BeginPopupModal("Remove wallpaper?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        if (auto* entry = cfg_.FindWallpaper(removeId_)) {
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 360 * scale);
+            ImGui::Text("Remove %s from your library? The original file will stay on disk.", entry->name.c_str());
+            ImGui::PopTextWrapPos();
+        }
+        ImGui::Spacing();
+        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Text, th.danger);
+        if (ImGui::Button("Remove")) {
+            RemoveWallpaperById(removeId_);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::PopStyleColor();
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar(2);
+}
+
+bool AppUI::DrawLibraryCard(WallpaperEntry& w, bool active, float width, float height, const ThemeColors& th) {
+    const float s = UiScale();
+    auto* dl = ImGui::GetWindowDrawList();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const ImVec2 end(p.x + width, p.y + height);
+    const float round = 14 * s;
+    const bool apply = ImGui::InvisibleButton("preview", {width, height}, ImGuiButtonFlags_EnableNav);
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("actions");
+    const bool hover = ImGui::IsItemHovered();
+    if (hover) ImGui::SetTooltip("Apply %s", w.name.c_str());
+    if (void* tex = GetOrLoadThumbnailTex(w)) {
+        dl->AddImageRounded(static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(tex)),
+                            p, end, {0, 0}, {1, 1}, IM_COL32_WHITE, round);
+    } else {
+        dl->AddRectFilled(p, end, ImGui::GetColorU32(th.controlBg), round);
+        const char* message = thumbCache_.count(w.id) ? "Preview unavailable" : "Loading preview...";
+        ImGui::PushFont(fonts_.caption);
+        dl->AddText({p.x + (width - ImGui::CalcTextSize(message).x) / 2, p.y + height / 2 - 8 * s},
+                    ImGui::GetColorU32(th.textMuted), message);
+        ImGui::PopFont();
+    }
+    if (hover) dl->AddRect(p, end, ImGui::GetColorU32(th.textPrimary), round, 0, 2 * s);
+    if (active) {
+        const ImVec2 a(p.x + 10 * s, p.y + 10 * s);
+        dl->AddRectFilled(a, {a.x + 70 * s, a.y + 24 * s}, IM_COL32(12,12,12,210), 12 * s);
+        dl->AddCircleFilled({a.x + 13 * s, a.y + 12 * s}, 3 * s, IM_COL32(80,225,171,255));
+        ImGui::PushFont(fonts_.caption);
+        dl->AddText({a.x + 22 * s, a.y + 4 * s}, IM_COL32_WHITE, "Active");
+        ImGui::PopFont();
+    }
+
+    const float y = end.y + 9 * s;
+    ImGui::SetCursorScreenPos({p.x, y});
+    ImGui::PushFont(fonts_.semibold);
+    EllipsizedText(w.name, width - 72 * s);
+    ImGui::PopFont();
+    ImGui::SetCursorScreenPos({p.x, y + 22 * s});
+    ImGui::PushFont(fonts_.caption);
+    const char* kind = w.kind == MediaKind::Video ? "Video" : w.kind == MediaKind::AnimatedGif ? "GIF" : "Image";
+    std::string meta = kind;
+    if (w.width && w.height) meta += "   " + std::to_string(w.width) + " x " + std::to_string(w.height);
+    if (w.durationSec > 0) meta += "   " + FormatDuration(w.durationSec);
+    if (w.fps > 0) meta += "   " + std::to_string(int(std::round(w.fps))) + " fps";
+    ImGui::PushStyleColor(ImGuiCol_Text, th.textMuted);
+    EllipsizedText(meta, width - 72 * s);
+    ImGui::PopStyleColor();
+    ImGui::PopFont();
+
+    for (int i = 0; i < 2; ++i) {
+        ImVec2 c(end.x - (i ? 16 : 50) * s, y + 17 * s);
+        ImGui::SetCursorScreenPos({c.x - 16 * s, c.y - 16 * s});
+        if (ImGui::InvisibleButton(i ? "more" : "star", {32 * s, 32 * s}, ImGuiButtonFlags_EnableNav)) {
+            if (i) ImGui::OpenPopup("actions");
+            else {
+                w.favorite = !w.favorite;
+                filterDirty_ = true;
+                savePending_ = true;
+            }
+        }
+        ImGui::SetItemTooltip("%s", i ? "More options" : w.favorite ? "Remove from favorites" : "Add to favorites");
+        if (ImGui::IsItemHovered()) dl->AddCircleFilled(c, 16 * s, ImGui::GetColorU32(th.controlBg));
+        if (i) {
+            for (int x = -1; x <= 1; ++x)
+                dl->AddCircleFilled({c.x + x * 5 * s, c.y}, 1.6f * s, ImGui::GetColorU32(th.textPrimary));
+        } else {
+            DrawStarIcon(dl, c, 9 * s, w.favorite, ImGui::GetColorU32(w.favorite ? th.warn : th.textMuted));
+        }
+    }
+    return apply;
 }
 
 void AppUI::DrawStudioPage(const EngineStatusSnapshot&, const ThemeColors& th) {
-    float scale = std::clamp(uiDpiScale_ * cfg_.uiScale, 0.85f, 2.25f);
+    float scale = UiScale();
 
     if (studioTargetId_.empty() || !cfg_.FindWallpaper(studioTargetId_)) {
         studioTargetId_ = cfg_.activeWallpaperId;
@@ -1550,15 +1506,15 @@ void AppUI::DrawStudioPage(const EngineStatusSnapshot&, const ThemeColors& th) {
     }
 
     if (fonts_.title) ImGui::PushFont(fonts_.title);
-    ImGui::TextColored(th.textPrimary, "Wallpaper Studio");
+    ImGui::TextColored(th.textPrimary, "Studio");
     if (fonts_.title) ImGui::PopFont();
     if (fonts_.caption) ImGui::PushFont(fonts_.caption);
-    ImGui::TextColored(th.textMuted, "Real-time GPU shader adjustments with zero extra CPU or RAM overhead.");
+    ImGui::TextColored(th.textMuted, "Adjust the fit, playback and colors of your wallpaper.");
     if (fonts_.caption) ImGui::PopFont();
     ImGui::Spacing();
 
     if (!wp) {
-        ImGui::TextColored(th.textMuted, "Add a wallpaper in Home first to customize it.");
+        ImGui::TextColored(th.textMuted, "Add a wallpaper in Library to start editing.");
         return;
     }
 
@@ -1578,14 +1534,14 @@ void AppUI::DrawStudioPage(const EngineStatusSnapshot&, const ThemeColors& th) {
     if (wp->id != cfg_.activeWallpaperId) {
         ImGui::PushStyleColor(ImGuiCol_Button, th.accent);
         ImGui::PushStyleColor(ImGuiCol_Text, th.accentText);
-        if (ImGui::Button("Set Active", ImVec2(0, 32 * scale))) {
+        if (ImGui::Button("Apply", ImVec2(0, 32 * scale))) {
             ApplyWallpaperById(wp->id);
         }
         ImGui::PopStyleColor(2);
         ImGui::SameLine();
     }
 
-    if (ImGui::Button("Reset All", ImVec2(100 * scale, 32 * scale))) {
+    if (ImGui::Button("Reset all", ImVec2(100 * scale, 32 * scale))) {
         wp->fitMode = FitMode::Fill;
         wp->playbackSpeed = 1.0f;
         wp->loop = true;
@@ -1595,9 +1551,8 @@ void AppUI::DrawStudioPage(const EngineStatusSnapshot&, const ThemeColors& th) {
 
     ImGui::Spacing();
     if (fonts_.caption) ImGui::PushFont(fonts_.caption);
-    ImGui::TextColored(th.textMuted, "Mood Presets:");
+    ImGui::TextColored(th.textMuted, "Presets");
     if (fonts_.caption) ImGui::PopFont();
-    ImGui::SameLine();
     auto applyPreset = [&](float br, float co, float sa, float ga, float vig, float blur) {
         wp->adjustments.brightness = br;
         wp->adjustments.contrast = co;
@@ -1626,12 +1581,10 @@ void AppUI::DrawStudioPage(const EngineStatusSnapshot&, const ThemeColors& th) {
     ImGui::BeginChild("##StudioPlaybackCard", ImVec2(0, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     {
         if (fonts_.semibold) ImGui::PushFont(fonts_.semibold);
-        ImGui::TextColored(th.accent, "Scaling & Playback");
+        ImGui::TextColored(th.textPrimary, "Fit and playback");
         if (fonts_.semibold) ImGui::PopFont();
         ImGui::Spacing();
 
-        ImGui::Text("Scale / Fit Mode:");
-        ImGui::SameLine();
         for (int m = 0; m < 5; ++m) {
             if (m > 0) ImGui::SameLine();
             bool sel = (static_cast<int>(wp->fitMode) == m);
@@ -1664,11 +1617,11 @@ void AppUI::DrawStudioPage(const EngineStatusSnapshot&, const ThemeColors& th) {
     ImGui::BeginChild("##StudioShaderCard", ImVec2(0, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     {
         if (fonts_.semibold) ImGui::PushFont(fonts_.semibold);
-        ImGui::TextColored(th.accent, "Color Grading & Atmosphere");
+        ImGui::TextColored(th.textPrimary, "Color and effects");
         if (fonts_.semibold) ImGui::PopFont();
         ImGui::Spacing();
 
-        float colW = std::max(180.0f, (ImGui::GetContentRegionAvail().x - 34 * scale) * 0.5f);
+        float colW = std::floor((ImGui::GetContentRegionAvail().x - 34 * scale) * 0.5f);
         ImGui::BeginChild("##ColLeft", ImVec2(colW, 0), ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
         if (ModernSliderFloat("Brightness", &wp->adjustments.brightness, -0.5f, 0.5f, "%+.2f", th)) changed = true;
         if (ModernSliderFloat("Contrast", &wp->adjustments.contrast, 0.5f, 1.8f, "%.2f", th)) changed = true;
@@ -1678,14 +1631,15 @@ void AppUI::DrawStudioPage(const EngineStatusSnapshot&, const ThemeColors& th) {
 
         ImGui::SameLine(0, 34 * scale);
 
-        ImGui::BeginChild("##ColRight", ImVec2(colW, 0), ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        ImGui::BeginChild("##ColRight", ImVec2(-1, 0), ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
         if (ModernSliderFloat("Hue Shift (deg)", &wp->adjustments.hueShiftDeg, -180.0f, 180.0f, "%.0f", th)) changed = true;
         if (ModernSliderFloat("Soft Blur", &wp->adjustments.blur, 0.0f, 1.0f, "%.2f", th)) changed = true;
         if (ModernSliderFloat("Vignette", &wp->adjustments.vignette, 0.0f, 1.0f, "%.2f", th)) changed = true;
         if (ModernSliderFloat("Tint Strength", &wp->adjustments.tintStrength, 0.0f, 0.85f, "%.2f", th)) changed = true;
         float tint[3] = {wp->adjustments.tintR, wp->adjustments.tintG, wp->adjustments.tintB};
-        ImGui::SetNextItemWidth(colW);
-        if (ImGui::ColorEdit3("Tint Color", tint)) {
+        ImGui::TextUnformatted("Tint color");
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::ColorEdit3("##Tint", tint)) {
             wp->adjustments.tintR = tint[0];
             wp->adjustments.tintG = tint[1];
             wp->adjustments.tintB = tint[2];
@@ -1702,15 +1656,15 @@ void AppUI::DrawStudioPage(const EngineStatusSnapshot&, const ThemeColors& th) {
 }
 
 void AppUI::DrawDisplaysPage(const EngineStatusSnapshot& status, const ThemeColors& th) {
-    float scale = std::clamp(uiDpiScale_ * cfg_.uiScale, 0.85f, 2.25f);
+    float scale = UiScale();
 
     if (fonts_.title) ImGui::PushFont(fonts_.title);
-    ImGui::TextColored(th.textPrimary, "Multi-Monitor Layout");
+    ImGui::TextColored(th.textPrimary, "Displays");
     if (fonts_.title) ImGui::PopFont();
     ImGui::SameLine();
-    if (ImGui::Button("Refresh Displays")) engine_.RefreshDisplays();
+    if (ImGui::Button("Refresh")) engine_.RefreshDisplays();
     ImGui::SameLine();
-    if (ImGui::Button("Re-Attach Desktop")) engine_.TriggerReattachDesktop();
+    if (ImGui::Button("Reconnect desktop")) engine_.TriggerReattachDesktop();
     ImGui::Spacing();
 
     bool modeChanged = false;
@@ -1775,7 +1729,7 @@ void AppUI::DrawDisplaysPage(const EngineStatusSnapshot& status, const ThemeColo
 
     ImGui::Spacing();
     if (fonts_.semibold) ImGui::PushFont(fonts_.semibold);
-    ImGui::TextColored(th.textPrimary, "Connected Displays");
+    ImGui::TextColored(th.textPrimary, "Connected displays");
     if (fonts_.semibold) ImGui::PopFont();
     ImGui::Spacing();
 
@@ -1832,10 +1786,10 @@ void AppUI::DrawDisplaysPage(const EngineStatusSnapshot& status, const ThemeColo
 }
 
 void AppUI::DrawPerformancePage(const EngineStatusSnapshot& status, const ThemeColors& th) {
-    float scale = std::clamp(uiDpiScale_ * cfg_.uiScale, 0.85f, 2.25f);
+    float scale = UiScale();
 
     if (fonts_.title) ImGui::PushFont(fonts_.title);
-    ImGui::TextColored(th.textPrimary, "Performance, Resolution & RAM Guard");
+    ImGui::TextColored(th.textPrimary, "Performance");
     if (fonts_.title) ImGui::PopFont();
     ImGui::Spacing();
 
@@ -1855,7 +1809,6 @@ void AppUI::DrawPerformancePage(const EngineStatusSnapshot& status, const ThemeC
         ImGui::Text("Private Commit: %.2f MB", privMb);
         ImGui::SameLine(0, 22 * scale);
         ImGui::Text("Peak: %.2f MB", peakMb);
-        ImGui::SameLine(0, 22 * scale);
         ImGui::Text("CPU: %.2f%%  |  %.1f FPS", status.metrics.cpuPercent, status.metrics.actualFps);
 
         ImGui::Spacing();
@@ -1878,9 +1831,8 @@ void AppUI::DrawPerformancePage(const EngineStatusSnapshot& status, const ThemeC
         if (ImGui::Button("Deep Trim RAM + GPU", ImVec2(180 * scale, 30 * scale))) {
             engine_.RequestTrimMemory(true);
         }
-        ImGui::SameLine();
         if (fonts_.caption) ImGui::PushFont(fonts_.caption);
-        ImGui::TextColored(th.textMuted, "Hiding to tray frees UI swapchain & thumbnail textures (~6-10 MB).");
+        ImGui::TextColored(th.textMuted, "Hide to tray to release preview memory.");
         if (fonts_.caption) ImGui::PopFont();
     }
     ImGui::EndChild();
@@ -1894,16 +1846,16 @@ void AppUI::DrawPerformancePage(const EngineStatusSnapshot& status, const ThemeC
     ImGui::BeginChild("##PerfResolutionCard", ImVec2(0, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     {
         if (fonts_.semibold) ImGui::PushFont(fonts_.semibold);
-        ImGui::TextColored(th.accent, "Output Render Resolution & FPS");
+        ImGui::TextColored(th.textPrimary, "Resolution and frame rate");
         if (fonts_.semibold) ImGui::PopFont();
         ImGui::Spacing();
 
         if (fonts_.caption) ImGui::PushFont(fonts_.caption);
-        ImGui::TextColored(th.textMuted, "Lower render resolution slashes GPU fillrate & VRAM using hardware DWM upscaling.");
+        ImGui::TextColored(th.textMuted, "Lower resolutions use less GPU memory and may look softer.");
         if (fonts_.caption) ImGui::PopFont();
         ImGui::Spacing();
 
-        const char* resNames[] = {"Native (100%)", "1080p", "900p", "720p Eco", "540p Ultra", "Custom %"};
+        const char* resNames[] = {"Native", "1080p", "900p", "720p", "540p", "Custom %"};
         for (int r = 0; r < 6; ++r) {
             if (r > 0) ImGui::SameLine();
             bool sel = (static_cast<int>(cfg_.resolutionPreset) == r);
@@ -1942,10 +1894,10 @@ void AppUI::DrawPerformancePage(const EngineStatusSnapshot& status, const ThemeC
         ImGui::Separator();
         ImGui::Spacing();
 
-        ImGui::Text("FPS Limit:");
-        ImGui::SameLine();
+        ImGui::Text("Frame rate");
+        ImGui::PushID("fps");
         const int fpsVals[] = {15, 24, 30, 60, 0};
-        const char* fpsLabels[] = {"15 FPS", "24 FPS", "30 FPS (Optimal)", "60 FPS", "Native"};
+        const char* fpsLabels[] = {"15 FPS", "24 FPS", "30 FPS", "60 FPS", "Native"};
         for (int i = 0; i < 5; ++i) {
             if (i > 0) ImGui::SameLine();
             bool sel = (cfg_.fpsLimit == fpsVals[i]);
@@ -1961,10 +1913,11 @@ void AppUI::DrawPerformancePage(const EngineStatusSnapshot& status, const ThemeC
         }
 
         ImGui::Spacing();
+        ImGui::PopID();
         const char* decModes[] = {"Auto (Hardware DXVA/D3D11 First)", "Hardware Decode Only", "Software Fallback"};
         int dm = static_cast<int>(cfg_.decodePreference);
         ImGui::SetNextItemWidth(290 * scale);
-        if (ImGui::Combo("Video Decode Mode", &dm, decModes, 3)) {
+        if (ImGui::Combo("Video decoder", &dm, decModes, 3)) {
             cfg_.decodePreference = static_cast<DecodePreference>(dm);
             SaveAndPushConfig(true);
         }
@@ -1979,18 +1932,18 @@ void AppUI::DrawPerformancePage(const EngineStatusSnapshot& status, const ThemeC
     ImGui::BeginChild("##PerfRulesCard", ImVec2(0, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     {
         if (fonts_.semibold) ImGui::PushFont(fonts_.semibold);
-        ImGui::TextColored(th.accent, "Auto-Pause & Eco Memory Rules");
+        ImGui::TextColored(th.textPrimary, "Power and memory");
         if (fonts_.semibold) ImGui::PopFont();
         ImGui::Spacing();
 
-        if (SettingRowToggle("Eco Auto-Trim Memory", "Releases unused OS & GPU driver pages on load, pause, and tray hide.", &cfg_.ecoTrimMemory, th, fonts_)) changed = true;
-        if (SettingRowToggle("Unload Audio Engine When Muted", "Completely deselects audio decoder & shuts down WASAPI when muted.", &cfg_.unloadAudioWhenMuted, th, fonts_)) changed = true;
-        if (SettingRowToggle("Pause on Fullscreen App / Game", "Stops decoding immediately when a fullscreen game or video runs.", &cfg_.pauseOnFullscreen, th, fonts_)) changed = true;
-        if (SettingRowToggle("Pause on Maximized Window", "Pauses wallpaper whenever any window is maximized.", &cfg_.pauseOnMaximized, th, fonts_)) changed = true;
-        if (SettingRowToggle("Pause When Desktop Covered", "Pauses when windows cover >= 94% of your primary desktop.", &cfg_.pauseOnDesktopCovered, th, fonts_)) changed = true;
-        if (SettingRowToggle("Pause on Windows Battery Saver", "Automatically pauses playback when Windows Battery Saver is active.", &cfg_.pauseOnBatterySaver, th, fonts_)) changed = true;
-        if (SettingRowToggle("Pause Whenever on Battery Power", "Stops animated playback anytime laptop is unplugged.", &cfg_.pauseOnBattery, th, fonts_)) changed = true;
-        if (SettingRowToggle("Pause on Lock Screen / Remote Desktop", "Pauses playback while workstation is locked or over RDP.", &cfg_.pauseOnRemoteOrLock, th, fonts_)) changed = true;
+        if (SettingRowToggle("Free unused memory", "Releases unused OS & GPU driver pages on load, pause, and tray hide.", &cfg_.ecoTrimMemory, th, fonts_)) changed = true;
+        if (SettingRowToggle("Release audio resources when muted", "Completely deselects audio decoder & shuts down WASAPI when muted.", &cfg_.unloadAudioWhenMuted, th, fonts_)) changed = true;
+        if (SettingRowToggle("Pause for full-screen apps", "Stops decoding immediately when a fullscreen game or video runs.", &cfg_.pauseOnFullscreen, th, fonts_)) changed = true;
+        if (SettingRowToggle("Pause for maximized windows", "Pauses wallpaper whenever any window is maximized.", &cfg_.pauseOnMaximized, th, fonts_)) changed = true;
+        if (SettingRowToggle("Pause when the desktop is covered", "Pauses when windows cover >= 94% of your primary desktop.", &cfg_.pauseOnDesktopCovered, th, fonts_)) changed = true;
+        if (SettingRowToggle("Pause in battery saver", "Automatically pauses playback when Windows Battery Saver is active.", &cfg_.pauseOnBatterySaver, th, fonts_)) changed = true;
+        if (SettingRowToggle("Pause on battery power", "Stops animated playback anytime laptop is unplugged.", &cfg_.pauseOnBattery, th, fonts_)) changed = true;
+        if (SettingRowToggle("Pause when locked or using Remote Desktop", "Pauses playback while workstation is locked or over RDP.", &cfg_.pauseOnRemoteOrLock, th, fonts_)) changed = true;
     }
     ImGui::EndChild();
     ImGui::PopStyleVar();
@@ -1999,7 +1952,7 @@ void AppUI::DrawPerformancePage(const EngineStatusSnapshot& status, const ThemeC
 }
 
 void AppUI::DrawSettingsPage(const EngineStatusSnapshot&, const ThemeColors& th) {
-    float scale = std::clamp(uiDpiScale_ * cfg_.uiScale, 0.85f, 2.25f);
+    float scale = UiScale();
     bool changed = false;
 
     if (fonts_.title) ImGui::PushFont(fonts_.title);
@@ -2011,24 +1964,24 @@ void AppUI::DrawSettingsPage(const EngineStatusSnapshot&, const ThemeColors& th)
     ImGui::BeginChild("##SettingsCard", ImVec2(0, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     {
         if (fonts_.semibold) ImGui::PushFont(fonts_.semibold);
-        ImGui::TextColored(th.accent, "System & Startup");
+        ImGui::TextColored(th.textPrimary, "Startup and shutdown");
         if (fonts_.semibold) ImGui::PopFont();
         ImGui::Spacing();
 
-        if (SettingRowToggle("Run on Windows Startup", "Launches FeatherWall minimized to tray at Windows sign-in.", &cfg_.runAtStartup, th, fonts_)) {
+        if (SettingRowToggle("Open at sign-in", "Start FeatherWall when you sign in to Windows.", &cfg_.runAtStartup, th, fonts_)) {
             SetRunAtStartup(cfg_.runAtStartup);
             changed = true;
         }
-        if (SettingRowToggle("Start Minimized to Tray", "Starts directly in desktop playback with 0 MB UI memory.", &cfg_.startMinimized, th, fonts_)) changed = true;
-        if (SettingRowToggle("Minimize to Tray on Window Close", "Destroys UI swapchain & thumbnails when closing window.", &cfg_.minimizeToTrayOnClose, th, fonts_)) changed = true;
-        if (SettingRowToggle("Restore Static Desktop Wallpaper on Exit", "Refreshes original Windows background cleanly on quit.", &cfg_.restoreStaticWallpaperOnExit, th, fonts_)) changed = true;
+        if (SettingRowToggle("Start in the system tray", "Start playback without opening this window.", &cfg_.startMinimized, th, fonts_)) changed = true;
+        if (SettingRowToggle("Keep playing when I close the window", "Reopen FeatherWall from the system tray.", &cfg_.minimizeToTrayOnClose, th, fonts_)) changed = true;
+        if (SettingRowToggle("Restore my background on exit", "Show your previous Windows wallpaper when FeatherWall quits.", &cfg_.restoreStaticWallpaperOnExit, th, fonts_)) changed = true;
 
         if (fonts_.semibold) ImGui::PushFont(fonts_.semibold);
-        ImGui::TextColored(th.accent, "Playlist & Automation");
+        ImGui::TextColored(th.textPrimary, "Playlist");
         if (fonts_.semibold) ImGui::PopFont();
         ImGui::Spacing();
-        if (SettingRowToggle("Enable Playlist Auto-Advance", "Cycles automatically through your saved wallpaper library.", &cfg_.playlistEnabled, th, fonts_)) changed = true;
-        if (SettingRowToggle("Shuffle Playlist Order", "Selects random next wallpapers when advancing.", &cfg_.playlistShuffle, th, fonts_)) changed = true;
+        if (SettingRowToggle("Change wallpapers automatically", "Cycles automatically through your saved wallpaper library.", &cfg_.playlistEnabled, th, fonts_)) changed = true;
+        if (SettingRowToggle("Shuffle wallpapers", "Selects random next wallpapers when advancing.", &cfg_.playlistShuffle, th, fonts_)) changed = true;
 
         const int ivals[] = {0, 30, 60, 300, 900, 1800, 3600};
         const char* ilabels[] = {"On Video End", "Every 30 Seconds", "Every 1 Minute", "Every 5 Minutes", "Every 15 Minutes", "Every 30 Minutes", "Every 1 Hour"};
@@ -2037,7 +1990,7 @@ void AppUI::DrawSettingsPage(const EngineStatusSnapshot&, const ThemeColors& th)
             if (cfg_.playlistIntervalSec == ivals[i]) { curIvalIdx = i; break; }
         }
         ImGui::SetNextItemWidth(230 * scale);
-        if (ImGui::Combo("Playlist Advance Timing", &curIvalIdx, ilabels, 7)) {
+        if (ImGui::Combo("Change wallpaper", &curIvalIdx, ilabels, 7)) {
             cfg_.playlistIntervalSec = ivals[curIvalIdx];
             changed = true;
         }
@@ -2046,21 +1999,21 @@ void AppUI::DrawSettingsPage(const EngineStatusSnapshot&, const ThemeColors& th)
         ImGui::Spacing();
 
         if (fonts_.semibold) ImGui::PushFont(fonts_.semibold);
-        ImGui::TextColored(th.accent, "Appearance & Hotkeys");
+        ImGui::TextColored(th.textPrimary, "Appearance and shortcuts");
         if (fonts_.semibold) ImGui::PopFont();
         ImGui::Spacing();
 
-        if (SettingRowToggle("Dark Mode Theme", "Switch between obsidian dark and crisp bright mode.", &cfg_.darkMode, th, fonts_)) {
-            ApplyCurrentTheme();
+        if (SettingRowToggle("Dark mode", "Use a dark background throughout FeatherWall.", &cfg_.darkMode, th, fonts_)) {
+            themePending_ = true;
             changed = true;
         }
-        if (SettingRowToggle("Global Hotkeys (Ctrl+Alt+P / N / M)", "Pause/Resume (P), Next Wallpaper (N), Mute/Unmute (M).", &cfg_.hotkeysEnabled, th, fonts_)) {
+        if (SettingRowToggle("Global shortcuts", "Press Ctrl+Alt with P to pause, N to skip or M to mute.", &cfg_.hotkeysEnabled, th, fonts_)) {
             if (cfg_.hotkeysEnabled) RegisterGlobalHotkeys();
             else UnregisterGlobalHotkeys();
             changed = true;
         }
 
-        ImGui::Text("Accent Color:");
+        ImGui::Text("Accent color");
         struct PresetCol { const char* name; float r, g, b; };
         const PresetCol presets[] = {
             {"Azure", 0.22f, 0.58f, 0.98f},
@@ -2071,31 +2024,33 @@ void AppUI::DrawSettingsPage(const EngineStatusSnapshot&, const ThemeColors& th)
         };
         for (int i = 0; i < 5; ++i) {
             ImGui::SameLine();
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(presets[i].r, presets[i].g, presets[i].b, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 255, 255, 255));
+            auto swatch = GetThemeColors(cfg_.darkMode, presets[i].r, presets[i].g, presets[i].b);
+            ImGui::PushStyleColor(ImGuiCol_Button, swatch.accent);
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, swatch.accentHover);
+            ImGui::PushStyleColor(ImGuiCol_Text, swatch.accentText);
             if (ImGui::Button(presets[i].name, ImVec2(72 * scale, 28 * scale))) {
                 cfg_.accentR = presets[i].r;
                 cfg_.accentG = presets[i].g;
                 cfg_.accentB = presets[i].b;
-                ApplyCurrentTheme();
+                themePending_ = true;
                 changed = true;
             }
-            ImGui::PopStyleColor(2);
+            ImGui::PopStyleColor(3);
         }
 
         float customCol[3] = {cfg_.accentR, cfg_.accentG, cfg_.accentB};
         ImGui::SetNextItemWidth(220 * scale);
-        if (ImGui::ColorEdit3("Custom Accent", customCol)) {
+        if (ImGui::ColorEdit3("Custom color", customCol)) {
             cfg_.accentR = customCol[0];
             cfg_.accentG = customCol[1];
             cfg_.accentB = customCol[2];
-            ApplyCurrentTheme();
+            themePending_ = true;
             changed = true;
         }
 
-        if (ModernSliderFloat("UI Scale", &cfg_.uiScale, 0.85f, 1.50f, "%.2fx", th)) {
+        if (ModernSliderFloat("Interface size", &cfg_.uiScale, 0.85f, 1.50f, "%.2fx", th)) {
             fontRebuildPending_ = true;
-            ApplyCurrentTheme();
+            themePending_ = true;
             changed = true;
         }
 
@@ -2103,7 +2058,7 @@ void AppUI::DrawSettingsPage(const EngineStatusSnapshot&, const ThemeColors& th)
         ImGui::Spacing();
 
         if (fonts_.semibold) ImGui::PushFont(fonts_.semibold);
-        ImGui::TextColored(th.accent, "Maintenance & Installation");
+        ImGui::TextColored(th.textPrimary, "Maintenance");
         if (fonts_.semibold) ImGui::PopFont();
         ImGui::Spacing();
 
@@ -2122,12 +2077,12 @@ void AppUI::DrawSettingsPage(const EngineStatusSnapshot&, const ThemeColors& th)
             cfg_.library = std::move(lib);
             cfg_.activeWallpaperId = std::move(act);
             fontRebuildPending_ = true;
-            ApplyCurrentTheme();
+            themePending_ = true;
             changed = true;
         }
-        ImGui::SameLine();
-        ImGui::PushStyleColor(ImGuiCol_Button, th.danger);
-        ImGui::PushStyleColor(ImGuiCol_Text, th.accentText);
+        ImGui::Spacing();
+        ImGui::PushStyleColor(ImGuiCol_Button, th.controlBg);
+        ImGui::PushStyleColor(ImGuiCol_Text, th.danger);
         if (ImGui::Button("Quit FeatherWall", ImVec2(145 * scale, 32 * scale))) {
             quitting_ = true;
             PostQuitMessage(0);
@@ -2141,10 +2096,10 @@ void AppUI::DrawSettingsPage(const EngineStatusSnapshot&, const ThemeColors& th)
 }
 
 void AppUI::DrawDiagnosticsPage(const EngineStatusSnapshot& status, const ThemeColors& th) {
-    float scale = std::clamp(uiDpiScale_ * cfg_.uiScale, 0.85f, 2.25f);
+    float scale = UiScale();
 
     if (fonts_.title) ImGui::PushFont(fonts_.title);
-    ImGui::TextColored(th.textPrimary, "Engine Diagnostics");
+    ImGui::TextColored(th.textPrimary, "Diagnostics");
     if (fonts_.title) ImGui::PopFont();
     ImGui::Spacing();
 
@@ -2152,7 +2107,7 @@ void AppUI::DrawDiagnosticsPage(const EngineStatusSnapshot& status, const ThemeC
     ImGui::BeginChild("##DiagCard", ImVec2(0, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     {
         if (fonts_.semibold) ImGui::PushFont(fonts_.semibold);
-        ImGui::TextColored(th.accent, "Windows Desktop Compositor & Pipeline");
+        ImGui::TextColored(th.textPrimary, "Desktop and playback");
         if (fonts_.semibold) ImGui::PopFont();
         ImGui::Spacing();
 
@@ -2174,7 +2129,7 @@ void AppUI::DrawDiagnosticsPage(const EngineStatusSnapshot& status, const ThemeC
         ImGui::Separator();
         ImGui::Spacing();
 
-        if (ImGui::Button("Re-Attach Desktop Host", ImVec2(190 * scale, 32 * scale))) {
+        if (ImGui::Button("Reconnect desktop Host", ImVec2(190 * scale, 32 * scale))) {
             engine_.TriggerReattachDesktop();
         }
         ImGui::SameLine();
@@ -2209,94 +2164,77 @@ void AppUI::DrawDiagnosticsPage(const EngineStatusSnapshot& status, const ThemeC
 }
 
 void AppUI::DrawTransportBar(const EngineStatusSnapshot& status, const ThemeColors& th) {
-    float scale = std::clamp(uiDpiScale_ * cfg_.uiScale, 0.85f, 2.25f);
-    WallpaperEntry* wp = cfg_.FindWallpaper(cfg_.activeWallpaperId);
-
-    ImGui::SetCursorPos(ImVec2(18 * scale, 14 * scale));
-    ImGui::BeginGroup();
-
-    ImGui::BeginGroup();
-    if (wp) {
-        if (fonts_.semibold) ImGui::PushFont(fonts_.semibold);
-        ImGui::TextColored(th.textPrimary, "%s", wp->name.c_str());
-        if (fonts_.semibold) ImGui::PopFont();
-        const char* stateTxt = status.ecoPaused ? status.ecoPauseReason.c_str()
-                             : (status.manuallyPaused ? "Paused" : (status.primaryMedia.isHardwareDecoded ? "HW DX11" : "Active"));
-        if (fonts_.caption) ImGui::PushFont(fonts_.caption);
-        ImGui::TextColored(th.textMuted, "%s  |  %dx%d", stateTxt, status.primaryMedia.width, status.primaryMedia.height);
-        if (fonts_.caption) ImGui::PopFont();
-    } else {
-        if (fonts_.semibold) ImGui::PushFont(fonts_.semibold);
-        ImGui::TextColored(th.textPrimary, "No Active Wallpaper");
-        if (fonts_.semibold) ImGui::PopFont();
-        if (fonts_.caption) ImGui::PushFont(fonts_.caption);
-        ImGui::TextColored(th.textMuted, "Select or drop a video / image");
-        if (fonts_.caption) ImGui::PopFont();
+    const float s = UiScale();
+    const float width = ImGui::GetWindowWidth();
+    ImGui::Separator();
+    auto* wp = cfg_.FindWallpaper(cfg_.activeWallpaperId);
+    const float nameW = std::clamp(width * .24f, 150 * s, 308 * s);
+    ImGui::SetCursorPos({20 * s, 18 * s});
+    ImGui::PushFont(fonts_.semibold);
+    EllipsizedText(wp ? wp->name : "No wallpaper selected", nameW);
+    ImGui::PopFont();
+    if (wp) ImGui::SetItemTooltip("Open in Studio");
+    if (wp && ImGui::IsItemClicked()) {
+        studioTargetId_ = wp->id;
+        activeTab_ = NavTab::Studio;
     }
-    ImGui::EndGroup();
+    ImGui::SetCursorPos({20 * s, 42 * s});
+    ImGui::PushFont(fonts_.caption);
+    std::string state = !wp ? "Choose one in Library" : status.ecoPaused ? status.ecoPauseReason
+        : status.manuallyPaused ? "Paused" : status.primaryMedia.isVideo ? "Playing" : "Active";
+    if (wp && status.activeRenderWidth > 0) {
+        state += "    " + std::to_string(status.activeRenderWidth) + " x " + std::to_string(status.activeRenderHeight);
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, th.textMuted);
+    EllipsizedText(state, nameW);
+    ImGui::PopStyleColor();
+    ImGui::PopFont();
+    if (wp) ImGui::SetItemTooltip("Change resolution");
+    if (wp && ImGui::IsItemClicked()) activeTab_ = NavTab::Performance;
 
-    ImGui::SameLine(270 * scale);
-
-    ImGui::BeginGroup();
-    ImVec2 iconSz(34 * scale, 34 * scale);
-    if (VectorIconButton("PrevBtn", iconSz, 0, th)) {
-        engine_.StepPlaylistPrev();
-    }
-    ImGui::SameLine(0, 8 * scale);
-    if (VectorIconButton("PlayPauseBtn", ImVec2(40 * scale, 34 * scale), 1, th, true, status.manuallyPaused)) {
-        engine_.ToggleManualPaused();
-    }
-    ImGui::SameLine(0, 8 * scale);
-    if (VectorIconButton("NextBtn", iconSz, 2, th)) {
-        engine_.StepPlaylistNext(true);
-    }
-    ImGui::SameLine(0, 8 * scale);
-    if (VectorIconButton("StopBtn", iconSz, 3, th)) {
+    const ImVec2 icon(36 * s, 36 * s);
+    ImGui::SetCursorPos({nameW + 32 * s, 21 * s});
+    ImGui::BeginDisabled(cfg_.library.empty());
+    if (VectorIconButton("PrevBtn", icon, 0, th)) engine_.StepPlaylistPrev();
+    ImGui::SameLine(0, 4 * s);
+    if (VectorIconButton("PlayPauseBtn", icon, 1, th, true, status.manuallyPaused)) engine_.ToggleManualPaused();
+    ImGui::SameLine(0, 4 * s);
+    if (VectorIconButton("NextBtn", icon, 2, th)) engine_.StepPlaylistNext(true);
+    ImGui::SameLine(0, 4 * s);
+    if (VectorIconButton("StopBtn", icon, 3, th)) {
         cfg_.activeWallpaperId.clear();
         SaveAndPushConfig(true);
     }
+    ImGui::EndDisabled();
 
+    const float audioX = width - 225 * s;
     if (wp && status.primaryMedia.isVideo && status.primaryMedia.durationSec > 0.1) {
-        ImGui::SameLine(0, 16 * scale);
+        ImGui::SameLine(0, 10 * s);
         float cur = static_cast<float>(status.primaryMedia.currentTimeSec);
         float dur = static_cast<float>(status.primaryMedia.durationSec);
-        float scrubW = std::max(120.0f, ImGui::GetContentRegionAvail().x - 265 * scale);
-        ImGui::SetNextItemWidth(scrubW);
-        char overlay[48];
-        std::snprintf(overlay, sizeof(overlay), "%s / %s", FormatDuration(cur).c_str(), FormatDuration(dur).c_str());
-        if (ImGui::SliderFloat("##Seek", &cur, 0.0f, dur, overlay)) {
-            engine_.SeekPrimary(cur);
-        }
+        ImGui::SetNextItemWidth(audioX - ImGui::GetCursorPosX() - 8 * s);
+        std::string time = FormatDuration(cur) + " / " + FormatDuration(dur);
+        if (ImGui::SliderFloat("##Seek", &cur, 0, dur, time.c_str())) engine_.SeekPrimary(cur);
     }
-    ImGui::EndGroup();
-
     if (wp) {
-        float rightW = 240.0f * scale;
-        float rightX = ImGui::GetWindowWidth() - rightW - 16 * scale;
-        if (rightX > 520 * scale) {
-            ImGui::SameLine(rightX);
-            ImGui::BeginGroup();
-            if (VectorIconButton("MuteBtn", iconSz, 4, th, false, wp->muted)) {
-                wp->muted = !wp->muted;
-                SaveAndPushConfig(false);
-            }
-            ImGui::SameLine(0, 8 * scale);
-            ImGui::SetNextItemWidth(100 * scale);
-            int volPct = static_cast<int>(wp->volume * 100.0f + 0.5f);
-            if (ImGui::SliderInt("##Vol", &volPct, 0, 100, "%d%%")) {
-                wp->volume = static_cast<float>(volPct) / 100.0f;
-                if (volPct > 0 && wp->muted) wp->muted = false;
-                SaveAndPushConfig(false);
-            }
-            ImGui::SameLine(0, 8 * scale);
-            if (ImGui::Button("Tray", ImVec2(58 * scale, 34 * scale))) {
-                HideToTray();
-            }
-            ImGui::EndGroup();
+        ImGui::SetCursorPos({audioX, 21 * s});
+        if (VectorIconButton("MuteBtn", icon, 4, th, false, wp->muted)) {
+            wp->muted = !wp->muted;
+            SaveAndPushConfig(false);
+        }
+        ImGui::SameLine(0, 6 * s);
+        ImGui::SetNextItemWidth(88 * s);
+        int volume = int(wp->volume * 100 + .5f);
+        if (ImGui::SliderInt("##Vol", &volume, 0, 100, "%d%%")) {
+            wp->volume = volume / 100.f;
+            if (volume > 0) wp->muted = false;
+            SaveAndPushConfig(false);
         }
     }
-
-    ImGui::EndGroup();
+    ImGui::SetCursorPos({width - 82 * s, 21 * s});
+    // Destroying the ImGui context in the middle of a frame would invalidate draw data.
+    if (ImGui::Button("Tray", {66 * s, 36 * s})) hidePending_ = true;
+    ImGui::SetItemTooltip("Hide FeatherWall in the system tray");
 }
 
 void AppUI::Shutdown() {

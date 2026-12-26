@@ -25,7 +25,7 @@
 - **Zero External Runtime Dependencies** — Compiles into a single standalone ~2.1 MB `FeatherWall.exe` importing only standard built-in Windows DLLs.
 - **Native Setup Wizard & Uninstaller** — Launching outside an installed directory opens an interactive setup wizard with Desktop/Start Menu shortcuts, Windows Startup toggle, and **Windows Settings > Apps** uninstallation (or one-click **Run Portable**).
 - **Windows 10 & Windows 11 24H2+ Ready** — Automatically handles both **Classic `WorkerW`** (`Win10`/`Win11 <= 23H2`) and **Raised `Progman` Layered** (`Win11 24H2+`) desktop hierarchies, plus Explorer crash recovery.
-- **Modern Fluent UI** — Clear Segoe UI typography, smooth inertial scrolling, live GPU **Studio**, per-display **Output Resolution Scaling**, **Dark / Bright** theme toggle on the Home header, and System Tray mode (`0 MB` UI RAM while hidden).
+- **Adaptive desktop UI** — Light and dark themes, a compact sidebar for smaller windows, a searchable library, live GPU controls in **Studio**, and playback from the system tray.
 
 ---
 
@@ -45,10 +45,12 @@
 
 ## Features Overview
 
-### Home & Library
-- **Dark / Bright Mode Toggle** directly in the top-right header of the Home page.
+### Library
+- Select the sun or moon to switch between light and dark mode. Use **Add files**, **Add folder**, or drop media into the window.
 - Cached 16:9 thumbnails (`320x180` BMP), instant search, filters (`All`, `Videos`, `Images`, `Favorites`), drag-and-drop import for videos (`.mp4`, `.mkv`, `.webm`, `.mov`, `.avi`, `.wmv`), animated `.gif`, and images (`.png`, `.jpg`, `.webp`, `.bmp`).
-- Active Wallpaper quick strip with one-click shortcuts to **Resolution** and **Studio**.
+- Press **Ctrl+F** to find a wallpaper by name. Select a preview to apply it, or use the star to save it to **Favorites**. Right-click a preview or select **…** for **Studio** and removal options. Removing a wallpaper leaves the original file on disk.
+- Select the active name in the playback bar to open **Studio**, or select its resolution to open **Performance**.
+- The grid draws visible rows and generates missing previews in the background. Closing to the tray releases the preview textures.
 
 ### Live GPU Studio
 - **Fit Modes**: `Fill`, `Fit`, `Stretch`, `Center`, and `Span`.
@@ -77,7 +79,7 @@
 1. Download **`FeatherWall-v1.1.0-win64.zip`** (or standalone **`FeatherWall.exe`**) from the [**Latest Release**](https://github.com/Aftab7575khan/FeatherWall/releases/latest).
 2. Double-click **`FeatherWall.exe`**:
    - Choose your install folder (default `%LocalAppData%\Programs\FeatherWall`), optional Desktop/Start Menu shortcuts, and Windows Startup, or click **Run Portable** to launch without installing.
-3. Add or drag-and-drop any video/GIF/image into **Home**, tune **Resolution** or **Studio** effects, and click **Tray** to run quietly in the background.
+3. Add or drag-and-drop any video/GIF/image into **Library**, tune **Resolution** or **Studio** effects, and click **Tray** to run quietly in the background.
 
 ### CLI Options
 

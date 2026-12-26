@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../core/Config.hpp"
+#include "../core/Library.hpp"
 #include "../engine/WallpaperEngine.hpp"
 #include "ThemeAndBrand.hpp"
 
@@ -9,6 +9,8 @@
 #include <d3d11.h>
 #include <dxgi1_3.h>
 #include <shellapi.h>
+#include <future>
+#include "../helpers/SubprocessHelpers.hpp"
 #endif
 
 #include <string>
@@ -47,13 +49,6 @@ private:
         Diagnostics = 5
     };
 
-    enum class LibFilter {
-        All = 0,
-        Videos = 1,
-        Images = 2,
-        Favorites = 3
-    };
-
     void ImportPaths(const std::vector<std::string>& paths, bool activateFirst);
     void ApplyWallpaperById(const std::string& id);
     void RemoveWallpaperById(const std::string& id);
@@ -71,6 +66,7 @@ private:
     void CloseUiWindow();
     void RenderUiFrame();
     void ResizeUiSwapChain(int w, int h);
+    float UiScale() const;
     void ApplyCurrentTheme();
     void StepSmoothScroll(const char* scrollRegionId, float scale);
 
@@ -78,6 +74,7 @@ private:
     void DrawSidebar(const EngineStatusSnapshot& status, const ThemeColors& th);
     void DrawTransportBar(const EngineStatusSnapshot& status, const ThemeColors& th);
     void DrawLibraryPage(const EngineStatusSnapshot& status, const ThemeColors& th);
+    bool DrawLibraryCard(WallpaperEntry& w, bool active, float width, float height, const ThemeColors& th);
     void DrawStudioPage(const EngineStatusSnapshot& status, const ThemeColors& th);
     void DrawDisplaysPage(const EngineStatusSnapshot& status, const ThemeColors& th);
     void DrawPerformancePage(const EngineStatusSnapshot& status, const ThemeColors& th);
@@ -117,7 +114,26 @@ private:
     float lastAppliedScroll_ = 0.0f;
     std::string activeScrollId_;
 
-    std::unordered_map<std::string, ComPtr<ID3D11ShaderResourceView>> thumbCache_;
+    struct Thumbnail {
+        ComPtr<ID3D11ShaderResourceView> texture;
+        int lastFrame = 0;
+    };
+    struct PreviewResult {
+        std::string id, path, bmp;
+        MediaProbeInfo probe;
+        bool success = false;
+    };
+    void CollectPreview();
+    std::future<PreviewResult> preview_;
+    std::string generatingId_;
+    std::unordered_map<std::string, Thumbnail> thumbCache_;
+    int loadsRemaining_ = 0;
+    bool hidePending_ = false;
+    bool themePending_ = false;
+    bool savePending_ = false;
+    bool filterDirty_ = true;
+    std::vector<size_t> filtered_;
+    std::string removeId_;
     std::string diagCopyNotice_;
 #endif
 
@@ -127,7 +143,6 @@ private:
     LibFilter libFilter_ = LibFilter::All;
     char searchBuf_[128]{};
     std::string studioTargetId_;
-    int thumbGenBudgetPerRun_ = 0;
 };
 
 } // namespace luminawall

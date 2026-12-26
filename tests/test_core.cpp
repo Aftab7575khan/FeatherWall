@@ -1,4 +1,4 @@
-#include "core/Config.hpp"
+#include "core/Library.hpp"
 #include "core/LayoutMath.hpp"
 #include "core/MonitorManager.hpp"
 #include "helpers/SubprocessHelpers.hpp"
@@ -32,6 +32,25 @@ void TestMediaDetectionAndIds() {
     assert(MakeStableIdFromPath("C:\\Walls\\Loop.mp4") == MakeStableIdFromPath("c:/walls/loop.mp4"));
     assert(ExtractFilenameStem("C:\\Users\\Me\\Neon City.1080p.mp4") == "Neon City.1080p");
     assert(ExtractFilenameStem("simple") == "simple");
+}
+
+void TestLibrary() {
+    AppConfig cfg;
+    const auto first = ImportMedia(cfg, {"skip.txt", "C:/Sky.mp4", "c:\\sky.MP4", "Loop.gif", "Sky.png"}, "cache");
+    assert(cfg.library.size() == 3);
+    assert(first == cfg.library[0].id);
+    assert(cfg.library[0].thumbPath == "cache\\" + first + ".bmp");
+    cfg.library[0].id = "legacy";
+    cfg.library[0].favorite = true;
+    assert(ImportMedia(cfg, {"c:/sky.mp4", "loop.gif"}, "cache") == "legacy");
+    assert(cfg.library.size() == 3);
+    assert(MatchesWallpaper(cfg.library[0], LibFilter::Favorites, "sKY"));
+    assert(!MatchesWallpaper(cfg.library[2], LibFilter::Favorites, "sky"));
+    assert(MatchesWallpaper(cfg.library[0], LibFilter::Videos, ""));
+    assert(!MatchesWallpaper(cfg.library[0], LibFilter::Images, ""));
+    assert(MatchesWallpaper(cfg.library[1], LibFilter::Images, "oo"));
+    assert(!MatchesWallpaper(cfg.library[1], LibFilter::All, "sky"));
+    assert(ImportMedia(cfg, {"skip.txt"}, "cache").empty());
 }
 
 void TestLayoutMath() {
@@ -250,6 +269,7 @@ void TestCliAndFolderScan() {
 
 int main() {
     TestMediaDetectionAndIds();
+    TestLibrary();
     TestLayoutMath();
     TestColorAndMemoryHealth();
     TestConfigJsonRoundTrip();
