@@ -49,6 +49,7 @@ if(WIN32)
         _UNICODE
         WIN32_LEAN_AND_MEAN
         NOMINMAX
+        _CRT_SECURE_NO_WARNINGS
         IMGUI_DISABLE_OBSOLETE_FUNCTIONS
     )
 
@@ -91,8 +92,8 @@ add_executable(test_core
     src/helpers/SubprocessHelpers.cpp
 )
 target_include_directories(test_core PRIVATE src)
-target_compile_definitions(test_core PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-if(WIN32 AND NOT MSVC)
+target_compile_definitions(test_core PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+if(WIN32)
     target_link_libraries(test_core PRIVATE ole32 uuid shell32 mfplat mfreadwrite mfuuid windowscodecs)
 endif()
 add_test(NAME test_core COMMAND test_core)

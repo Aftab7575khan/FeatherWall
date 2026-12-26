@@ -296,9 +296,9 @@ bool SettingRowToggle(const char* label, const char* desc, bool* v, const ThemeC
     ImGui::TextColored(th.textPrimary, "%s", label);
     if (fonts.semibold) ImGui::PopFont();
     if (desc && desc[0]) {
-        if (fonts.small) ImGui::PushFont(fonts.small);
+        if (fonts.caption) ImGui::PushFont(fonts.caption);
         ImGui::TextColored(th.textMuted, "%s", desc);
-        if (fonts.small) ImGui::PopFont();
+        if (fonts.caption) ImGui::PopFont();
     }
     ImGui::EndGroup();
 
@@ -1129,9 +1129,9 @@ void AppUI::DrawSidebar(const EngineStatusSnapshot& status, const ThemeColors& t
     ImGui::TextColored(th.textPrimary, "FeatherWall");
     if (fonts_.semibold) ImGui::PopFont();
     bool isPaused = status.manuallyPaused || status.ecoPaused;
-    if (fonts_.small) ImGui::PushFont(fonts_.small);
+    if (fonts_.caption) ImGui::PushFont(fonts_.caption);
     ImGui::TextColored(isPaused ? th.warn : th.success, isPaused ? "PAUSED" : "LIVE ENGINE");
-    if (fonts_.small) ImGui::PopFont();
+    if (fonts_.caption) ImGui::PopFont();
     ImGui::EndGroup();
 
     ImGui::Spacing();
@@ -1187,20 +1187,20 @@ void AppUI::DrawSidebar(const EngineStatusSnapshot& status, const ThemeColors& t
     {
         double wsMb = status.metrics.workingSetMb;
         ImVec4 healthCol = (wsMb < 35.0) ? th.success : (wsMb <= 50.0 ? th.warn : th.danger);
-        if (fonts_.small) ImGui::PushFont(fonts_.small);
+        if (fonts_.caption) ImGui::PushFont(fonts_.caption);
         ImGui::TextColored(th.textMuted, "Memory");
         ImGui::SameLine();
         ImGui::TextColored(healthCol, "%.1f / 50 MB", wsMb);
-        if (fonts_.small) ImGui::PopFont();
+        if (fonts_.caption) ImGui::PopFont();
 
         float frac = static_cast<float>(std::clamp(wsMb / 50.0, 0.0, 1.0));
         ImGui::PushStyleColor(ImGuiCol_PlotHistogram, healthCol);
         ImGui::ProgressBar(frac, ImVec2(-1, 8 * scale), "");
         ImGui::PopStyleColor();
 
-        if (fonts_.small) ImGui::PushFont(fonts_.small);
+        if (fonts_.caption) ImGui::PushFont(fonts_.caption);
         ImGui::TextColored(th.textMuted, "CPU %.1f%%  |  %.0f FPS", status.metrics.cpuPercent, status.metrics.actualFps);
-        if (fonts_.small) ImGui::PopFont();
+        if (fonts_.caption) ImGui::PopFont();
 
         if (ImGui::Button("Optimize RAM", ImVec2(-1, 28 * scale))) {
             engine_.RequestTrimMemory(true);
@@ -1223,9 +1223,9 @@ void AppUI::DrawLibraryPage(const EngineStatusSnapshot& status, const ThemeColor
     if (fonts_.title) ImGui::PushFont(fonts_.title);
     ImGui::TextColored(th.textPrimary, "Wallpaper Library");
     if (fonts_.title) ImGui::PopFont();
-    if (fonts_.small) ImGui::PushFont(fonts_.small);
+    if (fonts_.caption) ImGui::PushFont(fonts_.caption);
     ImGui::TextColored(th.textMuted, "%zu items  |  Drag & drop MP4, MKV, WebM, GIF, or Images", cfg_.library.size());
-    if (fonts_.small) ImGui::PopFont();
+    if (fonts_.caption) ImGui::PopFont();
     ImGui::EndGroup();
 
     // Right-aligned Theme Toggle + Add Buttons
@@ -1305,7 +1305,7 @@ void AppUI::DrawLibraryPage(const EngineStatusSnapshot& status, const ThemeColor
             if (fonts_.semibold) ImGui::PopFont();
 
             ImGui::SameLine();
-            if (fonts_.small) ImGui::PushFont(fonts_.small);
+            if (fonts_.caption) ImGui::PushFont(fonts_.caption);
             char resStr[96];
             if (status.activeRenderWidth > 0 && status.activeRenderHeight > 0) {
                 std::snprintf(
@@ -1316,7 +1316,7 @@ void AppUI::DrawLibraryPage(const EngineStatusSnapshot& status, const ThemeColor
                 std::snprintf(resStr, sizeof(resStr), "%s", ResolutionPresetName(cfg_.resolutionPreset));
             }
             ImGui::TextColored(th.textMuted, "(%s)", resStr);
-            if (fonts_.small) ImGui::PopFont();
+            if (fonts_.caption) ImGui::PopFont();
 
             float stripAvail = ImGui::GetContentRegionAvail().x;
             if (stripAvail > 240 * scale) {
@@ -1377,9 +1377,9 @@ void AppUI::DrawLibraryPage(const EngineStatusSnapshot& status, const ThemeColor
         ImGui::Spacing();
         ImGui::TextWrapped("Drop any MP4, MKV, WebM, MOV, AVI, GIF, PNG, or JPG wallpaper here, or click '+ Add Media' above.");
         ImGui::Spacing();
-        if (fonts_.small) ImGui::PushFont(fonts_.small);
+        if (fonts_.caption) ImGui::PushFont(fonts_.caption);
         ImGui::TextColored(th.textMuted, "Engineered for < 50 MB RAM with hardware DXVA2/D3D11 zero-copy decoding.");
-        if (fonts_.small) ImGui::PopFont();
+        if (fonts_.caption) ImGui::PopFont();
         ImGui::EndGroup();
         ImGui::EndChild();
         return;
@@ -1481,7 +1481,7 @@ void AppUI::DrawLibraryPage(const EngineStatusSnapshot& status, const ThemeColor
             ImGui::TextColored(th.textPrimary, "%s", w.name.c_str());
             if (fonts_.semibold) ImGui::PopFont();
 
-            if (fonts_.small) ImGui::PushFont(fonts_.small);
+            if (fonts_.caption) ImGui::PushFont(fonts_.caption);
             char meta[96];
             if (w.width > 0 && w.height > 0) {
                 if (w.kind == MediaKind::Video && w.durationSec > 0.0) {
@@ -1493,7 +1493,7 @@ void AppUI::DrawLibraryPage(const EngineStatusSnapshot& status, const ThemeColor
                 std::snprintf(meta, sizeof(meta), "%s", w.kind == MediaKind::Video ? "Video" : (w.kind == MediaKind::AnimatedGif ? "GIF" : "Image"));
             }
             ImGui::TextColored(th.textMuted, "%s", meta);
-            if (fonts_.small) ImGui::PopFont();
+            if (fonts_.caption) ImGui::PopFont();
 
             float innerBtnW = (cardW - 30 * scale) / 3.0f;
             if (isActive) {
@@ -1552,9 +1552,9 @@ void AppUI::DrawStudioPage(const EngineStatusSnapshot&, const ThemeColors& th) {
     if (fonts_.title) ImGui::PushFont(fonts_.title);
     ImGui::TextColored(th.textPrimary, "Wallpaper Studio");
     if (fonts_.title) ImGui::PopFont();
-    if (fonts_.small) ImGui::PushFont(fonts_.small);
+    if (fonts_.caption) ImGui::PushFont(fonts_.caption);
     ImGui::TextColored(th.textMuted, "Real-time GPU shader adjustments with zero extra CPU or RAM overhead.");
-    if (fonts_.small) ImGui::PopFont();
+    if (fonts_.caption) ImGui::PopFont();
     ImGui::Spacing();
 
     if (!wp) {
@@ -1594,9 +1594,9 @@ void AppUI::DrawStudioPage(const EngineStatusSnapshot&, const ThemeColors& th) {
     }
 
     ImGui::Spacing();
-    if (fonts_.small) ImGui::PushFont(fonts_.small);
+    if (fonts_.caption) ImGui::PushFont(fonts_.caption);
     ImGui::TextColored(th.textMuted, "Mood Presets:");
-    if (fonts_.small) ImGui::PopFont();
+    if (fonts_.caption) ImGui::PopFont();
     ImGui::SameLine();
     auto applyPreset = [&](float br, float co, float sa, float ga, float vig, float blur) {
         wp->adjustments.brightness = br;
@@ -1789,12 +1789,12 @@ void AppUI::DrawDisplaysPage(const EngineStatusSnapshot& status, const ThemeColo
             ImGui::TextColored(th.textPrimary, "%s  [%s]", mon.friendlyLabel.c_str(), mon.deviceName.c_str());
             if (fonts_.semibold) ImGui::PopFont();
 
-            if (fonts_.small) ImGui::PushFont(fonts_.small);
+            if (fonts_.caption) ImGui::PushFont(fonts_.caption);
             int rw = 0, rh = 0;
             ComputeScaledRenderSize(mon.rect.Width(), mon.rect.Height(), cfg_.resolutionPreset, cfg_.resolutionScalePct, rw, rh);
             ImGui::TextColored(th.textMuted, "DPI: %d (%.0f%%)  |  Position: (%d, %d)  |  Render Output: %dx%d",
                                mon.dpi, (mon.dpi / 96.0f) * 100.0f, mon.rect.left, mon.rect.top, rw, rh);
-            if (fonts_.small) ImGui::PopFont();
+            if (fonts_.caption) ImGui::PopFont();
 
             if (cfg_.multiMonitorMode == MultiMonitorMode::PerMonitor) {
                 std::string curId = cfg_.activeWallpaperId;
@@ -1879,9 +1879,9 @@ void AppUI::DrawPerformancePage(const EngineStatusSnapshot& status, const ThemeC
             engine_.RequestTrimMemory(true);
         }
         ImGui::SameLine();
-        if (fonts_.small) ImGui::PushFont(fonts_.small);
+        if (fonts_.caption) ImGui::PushFont(fonts_.caption);
         ImGui::TextColored(th.textMuted, "Hiding to tray frees UI swapchain & thumbnail textures (~6-10 MB).");
-        if (fonts_.small) ImGui::PopFont();
+        if (fonts_.caption) ImGui::PopFont();
     }
     ImGui::EndChild();
     ImGui::PopStyleVar();
@@ -1898,9 +1898,9 @@ void AppUI::DrawPerformancePage(const EngineStatusSnapshot& status, const ThemeC
         if (fonts_.semibold) ImGui::PopFont();
         ImGui::Spacing();
 
-        if (fonts_.small) ImGui::PushFont(fonts_.small);
+        if (fonts_.caption) ImGui::PushFont(fonts_.caption);
         ImGui::TextColored(th.textMuted, "Lower render resolution slashes GPU fillrate & VRAM using hardware DWM upscaling.");
-        if (fonts_.small) ImGui::PopFont();
+        if (fonts_.caption) ImGui::PopFont();
         ImGui::Spacing();
 
         const char* resNames[] = {"Native (100%)", "1080p", "900p", "720p Eco", "540p Ultra", "Custom %"};
@@ -1932,10 +1932,10 @@ void AppUI::DrawPerformancePage(const EngineStatusSnapshot& status, const ThemeC
             int rw = 0, rh = 0;
             ComputeScaledRenderSize(pm.rect.Width(), pm.rect.Height(), cfg_.resolutionPreset, cfg_.resolutionScalePct, rw, rh);
             double vramSavedPct = 100.0 * (1.0 - (static_cast<double>(rw) * rh) / std::max(1.0, static_cast<double>(pm.rect.Width()) * pm.rect.Height()));
-            if (fonts_.small) ImGui::PushFont(fonts_.small);
+            if (fonts_.caption) ImGui::PushFont(fonts_.caption);
             ImGui::TextColored(th.textMuted, "Primary display %dx%d -> Rendering at %dx%d (%.0f%% less GPU pixel work)",
                                pm.rect.Width(), pm.rect.Height(), rw, rh, std::max(0.0, vramSavedPct));
-            if (fonts_.small) ImGui::PopFont();
+            if (fonts_.caption) ImGui::PopFont();
         }
 
         ImGui::Spacing();
@@ -2222,16 +2222,16 @@ void AppUI::DrawTransportBar(const EngineStatusSnapshot& status, const ThemeColo
         if (fonts_.semibold) ImGui::PopFont();
         const char* stateTxt = status.ecoPaused ? status.ecoPauseReason.c_str()
                              : (status.manuallyPaused ? "Paused" : (status.primaryMedia.isHardwareDecoded ? "HW DX11" : "Active"));
-        if (fonts_.small) ImGui::PushFont(fonts_.small);
+        if (fonts_.caption) ImGui::PushFont(fonts_.caption);
         ImGui::TextColored(th.textMuted, "%s  |  %dx%d", stateTxt, status.primaryMedia.width, status.primaryMedia.height);
-        if (fonts_.small) ImGui::PopFont();
+        if (fonts_.caption) ImGui::PopFont();
     } else {
         if (fonts_.semibold) ImGui::PushFont(fonts_.semibold);
         ImGui::TextColored(th.textPrimary, "No Active Wallpaper");
         if (fonts_.semibold) ImGui::PopFont();
-        if (fonts_.small) ImGui::PushFont(fonts_.small);
+        if (fonts_.caption) ImGui::PushFont(fonts_.caption);
         ImGui::TextColored(th.textMuted, "Select or drop a video / image");
-        if (fonts_.small) ImGui::PopFont();
+        if (fonts_.caption) ImGui::PopFont();
     }
     ImGui::EndGroup();
 

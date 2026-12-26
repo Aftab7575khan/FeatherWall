@@ -396,9 +396,9 @@ int RunWizardWindow(WizardState& st) {
             if (st.fonts.title) ImGui::PushFont(st.fonts.title);
             ImGui::TextColored(th.textPrimary, "%s", st.isUninstall ? "Uninstall FeatherWall" : "FeatherWall Setup");
             if (st.fonts.title) ImGui::PopFont();
-            if (st.fonts.small) ImGui::PushFont(st.fonts.small);
+            if (st.fonts.caption) ImGui::PushFont(st.fonts.caption);
             ImGui::TextColored(th.textMuted, "Ultra-light live wallpaper engine (< 50 MB RAM)");
-            if (st.fonts.small) ImGui::PopFont();
+            if (st.fonts.caption) ImGui::PopFont();
             ImGui::EndGroup();
 
             // Theme toggle button top-right
@@ -452,9 +452,9 @@ int RunWizardWindow(WizardState& st) {
                     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14 * st.dpiScale, 10 * st.dpiScale));
                     ImGui::BeginChild("##AlreadyNote", ImVec2(0, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar);
                     ImGui::TextColored(th.accent, "FeatherWall is already installed on this PC.");
-                    if (st.fonts.small) ImGui::PushFont(st.fonts.small);
+                    if (st.fonts.caption) ImGui::PushFont(st.fonts.caption);
                     ImGui::TextColored(th.textMuted, "You can update/reinstall, launch the installed app, or run portable.");
-                    if (st.fonts.small) ImGui::PopFont();
+                    if (st.fonts.caption) ImGui::PopFont();
                     ImGui::EndChild();
                     ImGui::PopStyleVar();
                     ImGui::PopStyleColor();

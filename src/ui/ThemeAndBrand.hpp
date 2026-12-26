@@ -14,7 +14,7 @@ struct FontSet {
     ImFont* body = nullptr;
     ImFont* semibold = nullptr;
     ImFont* title = nullptr;
-    ImFont* small = nullptr;
+    ImFont* caption = nullptr;
 };
 
 inline void LoadModernFonts(ImGuiIO& io, float totalScale, FontSet& out) {
@@ -53,7 +53,7 @@ inline void LoadModernFonts(ImGuiIO& io, float totalScale, FontSet& out) {
         out.body = io.Fonts->AddFontFromFileTTF(bodyPath.c_str(), szBody, &cfg);
         out.semibold = io.Fonts->AddFontFromFileTTF(semiPath.c_str(), szSemi, &cfg);
         out.title = io.Fonts->AddFontFromFileTTF(boldPath.c_str(), szTitle, &cfg);
-        out.small = io.Fonts->AddFontFromFileTTF(bodyPath.c_str(), szSmall, &cfg);
+        out.caption = io.Fonts->AddFontFromFileTTF(bodyPath.c_str(), szSmall, &cfg);
     }
 
     if (!out.body || !io.Fonts->Build()) {
@@ -61,12 +61,12 @@ inline void LoadModernFonts(ImGuiIO& io, float totalScale, FontSet& out) {
         out.body = io.Fonts->AddFontDefault();
         out.semibold = out.body;
         out.title = out.body;
-        out.small = out.body;
+        out.caption = out.body;
         io.Fonts->Build();
     }
     if (!out.semibold) out.semibold = out.body;
     if (!out.title) out.title = out.body;
-    if (!out.small) out.small = out.body;
+    if (!out.caption) out.caption = out.body;
     io.FontDefault = out.body;
 }
 
