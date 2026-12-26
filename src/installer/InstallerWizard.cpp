@@ -121,6 +121,14 @@ void StopRunningFeatherWallInstance() {
     }
 }
 
+// Explorer can retain a previous build's icon when an EXE or shortcut is
+// replaced in place. Notify only the affected paths, preserving other caches.
+void RefreshShellIcon(const std::wstring& path) {
+    if (!path.empty() && GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, path.c_str(), nullptr);
+    }
+}
+
 bool PerformInstall(WizardState& st) {
     st.errorMessage.clear();
     std::wstring targetDir = NormalizePathW(Utf8ToWide(st.installDirUtf8));
@@ -177,6 +185,9 @@ bool PerformInstall(WizardState& st) {
         return false;
     }
 
+    RefreshShellIcon(dstExe);
+    RefreshShellIcon(GetDesktopShortcutPathW());
+    RefreshShellIcon(GetStartMenuShortcutPathW());
     st.installedOk = true;
     st.installedExe = dstExe;
     st.statusMessage = "FeatherWall has been installed successfully!";
@@ -546,6 +557,7 @@ int RunWizardWindow(WizardState& st) {
 } // namespace
 
 WizardOutcome RunInstallSetupWizard(bool defaultDarkMode) {
+    RefreshShellIcon(GetExePathW());
     WizardState st;
     st.isUninstall = false;
     st.darkMode = defaultDarkMode;
