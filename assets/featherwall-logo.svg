@@ -1,22 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="FeatherWall Logo">
-  <defs>
-    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#132242"/>
-      <stop offset="50%" stop-color="#1C396E"/>
-      <stop offset="100%" stop-color="#2B2464"/>
-    </linearGradient>
-    <linearGradient id="featherOuter" x1="15%" y1="85%" x2="85%" y2="15%">
-      <stop offset="0%" stop-color="#2B8CFF"/>
-      <stop offset="55%" stop-color="#3EC6FF"/>
-      <stop offset="100%" stop-color="#8AE8FF"/>
-    </linearGradient>
-    <linearGradient id="featherInner" x1="20%" y1="80%" x2="85%" y2="15%">
-      <stop offset="0%" stop-color="#8CE2FF"/>
-      <stop offset="100%" stop-color="#E8FAFF"/>
-    </linearGradient>
-  </defs>
-  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#bgGrad)" stroke="#3898FF" stroke-opacity="0.55" stroke-width="4"/>
-  <path d="M 92 164 C 74 64, 146 46, 202 54 C 197 118, 156 184, 108 174 Z" fill="url(#featherOuter)" opacity="0.94"/>
-  <path d="M 110 146 C 105 92, 151 72, 202 54 C 175 104, 147 148, 115 154 Z" fill="url(#featherInner)" opacity="0.92"/>
-  <path d="M 56 200 C 108 151, 147 105, 202 54" fill="none" stroke="#F6FCFF" stroke-width="11" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="256" height="256" role="img" aria-label="FeatherWall">
+  <!-- DrawFeatherLogo in ThemeAndBrand.hpp, with a fine edge for light taskbars. -->
+  <rect x="1" y="1" width="198" height="198" rx="61" fill="#f4f4f4" stroke="#bdbdbd" stroke-width="2"/>
+  <path fill="#212121" d="M72 128 C58 50 114 36 158 42 C154 92 122 144 84 136 Z"/>
+  <path fill="none" stroke="#f4f4f4" stroke-width="13.6" d="M44 156 C85 118 115 82 130 70"/>
 </svg>

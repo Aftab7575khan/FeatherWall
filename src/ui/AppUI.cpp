@@ -331,8 +331,8 @@ bool AppUI::Initialize(bool startMinimized) {
     msgTaskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
     msgShowSettings_ = RegisterWindowMessageW(L"FeatherWall_ShowSettings");
     msgExitApp_ = RegisterWindowMessageW(L"FeatherWall_Exit");
-    trayIcon_ = static_cast<HICON>(LoadImageW(hInst_, MAKEINTRESOURCEW(101), IMAGE_ICON, 32, 32, LR_DEFAULTCOLOR));
-    appIconBig_ = static_cast<HICON>(LoadImageW(hInst_, MAKEINTRESOURCEW(101), IMAGE_ICON, 48, 48, LR_DEFAULTCOLOR));
+    trayIcon_ = static_cast<HICON>(LoadImageW(hInst_, MAKEINTRESOURCEW(101), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
+    appIconBig_ = static_cast<HICON>(LoadImageW(hInst_, MAKEINTRESOURCEW(101), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR));
     if (!trayIcon_) trayIcon_ = LoadIconW(nullptr, IDI_APPLICATION);
 
     if (!CreateTrayHostWindow()) return false;
