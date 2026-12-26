@@ -76,7 +76,7 @@
 
 ## Installation & Quick Start
 
-1. Download **`FeatherWall-v1.1.0-win64.zip`** (or standalone **`FeatherWall.exe`**) from the [**Latest Release**](https://github.com/Aftab7575khan/FeatherWall/releases/latest).
+1. Download **`FeatherWall-v1.2.0-win64.zip`** (or standalone **`FeatherWall.exe`**) from the [**Latest Release**](https://github.com/Aftab7575khan/FeatherWall/releases/latest).
 2. Double-click **`FeatherWall.exe`**:
    - Choose your install folder (default `%LocalAppData%\Programs\FeatherWall`), optional Desktop/Start Menu shortcuts, and Windows Startup, or click **Run Portable** to launch without installing.
 3. Add or drag-and-drop any video/GIF/image into **Library**, tune **Resolution** or **Studio** effects, and click **Tray** to run quietly in the background.
@@ -110,7 +110,7 @@ Or manually:
 ```bat
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release -j
-.\build\Release\test_core.exe
+ctest --test-dir build -C Release --output-on-failure
 ```
 
 ### Option B: Linux Cross-Compile (MinGW-w64)

@@ -180,7 +180,7 @@ inline bool RegisterUninstallEntryW(const std::wstring& installDir, const std::w
         RegSetValueExW(hKey, name, 0, REG_SZ, reinterpret_cast<const BYTE*>(val.c_str()), bytes);
     };
     setStr(L"DisplayName", L"FeatherWall");
-    setStr(L"DisplayVersion", L"1.1.0");
+    setStr(L"DisplayVersion", L"1.2.0");
     setStr(L"Publisher", L"FeatherWall");
     setStr(L"InstallLocation", installDir);
     setStr(L"DisplayIcon", exePath + L",0");

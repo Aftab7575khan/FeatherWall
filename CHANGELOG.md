@@ -2,6 +2,18 @@
 
 All notable changes to **FeatherWall** are documented in this file.
 
+## [1.2.0] - 2026-12-26
+
+### Changed
+- Refreshed the library, sidebar, playback controls and light and dark themes. Press Ctrl+F to search and use the star beside a wallpaper to save it to Favorites.
+- Large libraries now draw visible rows, generate missing previews in the background and limit cached textures. Folder imports skip duplicate paths.
+- Updated the Windows icon across the app, installer and shortcuts. Setup asks Explorer to refresh the changed icons.
+
+### Fixed
+- Setup keeps action buttons separate from the form and lets you scroll on shorter screens. Updates preserve the Windows startup preference.
+- Removing a wallpaper now asks for confirmation. Uninstalling no longer recursively deletes a custom install folder.
+- Fixed overlapping controls, clipped filenames and a crash risk when hiding the app to the tray.
+
 ## [1.1.0] - 2026-12-26
 
 ### Added
