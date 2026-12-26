@@ -97,3 +97,14 @@ if(WIN32)
     target_link_libraries(test_core PRIVATE ole32 uuid shell32 mfplat mfreadwrite mfuuid windowscodecs)
 endif()
 add_test(NAME test_core COMMAND test_core)
+
+add_executable(test_wizard
+    tests/test_wizard.cpp
+    third_party/imgui/imgui.cpp
+    third_party/imgui/imgui_draw.cpp
+    third_party/imgui/imgui_tables.cpp
+    third_party/imgui/imgui_widgets.cpp
+)
+target_include_directories(test_wizard PRIVATE src third_party/imgui)
+target_compile_definitions(test_wizard PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+add_test(NAME test_wizard COMMAND test_wizard)

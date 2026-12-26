@@ -2,9 +2,9 @@
 
 #include "../core/Library.hpp"
 #include "../engine/WallpaperEngine.hpp"
-#include "ThemeAndBrand.hpp"
 
 #ifdef _WIN32
+#include "ThemeAndBrand.hpp"
 #include "../core/WinUtils.hpp"
 #include <d3d11.h>
 #include <dxgi1_3.h>

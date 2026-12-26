@@ -3,7 +3,7 @@
 #ifdef _WIN32
 #include "../core/WinUtils.hpp"
 #include "../helpers/SubprocessHelpers.hpp"
-#include "../ui/ThemeAndBrand.hpp"
+#include "WizardView.hpp"
 
 #include "imgui.h"
 #include "backends/imgui_impl_win32.h"
@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
@@ -33,25 +34,11 @@ namespace luminawall {
 
 namespace {
 
-struct WizardState {
-    bool isUninstall = false;
-    bool darkMode = true;
+struct WizardState : WizardForm {
     bool done = false;
-    bool installedOk = false;
-    bool runningAction = false;
-    bool alreadyInstalled = false;
+    bool removeOnExit = false;
     WizardOutcome outcome = WizardOutcome::ExitProcess;
-
-    char installDirUtf8[512]{};
-    bool createDesktopShortcut = true;
-    bool createStartMenuShortcut = true;
-    bool runAtStartup = false;
-    bool launchAfterInstall = true;
-    bool removeUserData = false;
-    std::string statusMessage;
-    std::string errorMessage;
-    float progress = 0.0f;
-
+    std::wstring installedExe;
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     ComPtr<IDXGISwapChain1> swapChain;
@@ -60,6 +47,7 @@ struct WizardState {
     float dpiScale = 1.0f;
     FontSet fonts{};
     bool dirty = true;
+    bool rebuildFonts = false;
 };
 
 WizardState* g_wiz = nullptr;
@@ -67,10 +55,27 @@ WizardState* g_wiz = nullptr;
 LRESULT CALLBACK WizardWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, wParam, lParam)) return true;
     switch (msg) {
+        case WM_DPICHANGED:
+            if (g_wiz) {
+                g_wiz->dpiScale = HIWORD(wParam) / 96.f;
+                const RECT& suggested = *reinterpret_cast<const RECT*>(lParam);
+                MONITORINFO monitor{sizeof(MONITORINFO)};
+                if (!GetMonitorInfoW(MonitorFromRect(&suggested, MONITOR_DEFAULTTONEAREST), &monitor))
+                    monitor.rcWork = suggested;
+                const RECT& work = monitor.rcWork;
+                LONG w = std::min(suggested.right - suggested.left, work.right - work.left);
+                LONG h = std::min(suggested.bottom - suggested.top, work.bottom - work.top);
+                SetWindowPos(hwnd, nullptr, std::clamp(suggested.left, work.left, work.right - w),
+                             std::clamp(suggested.top, work.top, work.bottom - h), w, h,
+                             SWP_NOZORDER | SWP_NOACTIVATE);
+                g_wiz->rebuildFonts = g_wiz->dirty = true;
+            }
+            return 0;
         case WM_SIZE:
             if (g_wiz && g_wiz->swapChain && wParam != SIZE_MINIMIZED) {
                 UINT w = LOWORD(lParam), h = HIWORD(lParam);
                 if (w > 0 && h > 0) {
+                    g_wiz->context->OMSetRenderTargets(0, nullptr, nullptr);
                     g_wiz->rtv.Reset();
                     g_wiz->swapChain->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0);
                     ComPtr<ID3D11Texture2D> bb;
@@ -81,6 +86,10 @@ LRESULT CALLBACK WizardWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
                 }
             }
             return 0;
+        case WM_MOUSEWHEEL:
+        case WM_KEYUP:
+        case WM_SETFOCUS:
+        case WM_KILLFOCUS:
         case WM_MOUSEMOVE:
         case WM_LBUTTONDOWN:
         case WM_LBUTTONUP:
@@ -115,18 +124,23 @@ void StopRunningFeatherWallInstance() {
 bool PerformInstall(WizardState& st) {
     st.errorMessage.clear();
     std::wstring targetDir = NormalizePathW(Utf8ToWide(st.installDirUtf8));
-    if (targetDir.empty()) {
+    if (targetDir.empty() || targetDir.find_first_not_of(L" \t") == std::wstring::npos) {
         st.errorMessage = "Please select a valid installation folder.";
         return false;
     }
 
-    StopRunningFeatherWallInstance();
-
-    if (!EnsureDirectoryTreeW(targetDir)) {
+    if (targetDir.size() + std::wcslen(L"\\.featherwall_installed") >= MAX_PATH) {
+        st.errorMessage = "The installation path is too long. Choose a shorter folder name.";
+        return false;
+    }
+    EnsureDirectoryTreeW(targetDir);
+    const DWORD attributes = GetFileAttributesW(targetDir.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY)) {
         st.errorMessage = "Could not create installation folder. Try another location.";
         return false;
     }
 
+    StopRunningFeatherWallInstance();
     std::wstring srcExe = GetExePathW();
     std::wstring dstExe = targetDir + L"\\FeatherWall.exe";
     if (!EqualsIgnoreCaseW(srcExe, dstExe)) {
@@ -139,7 +153,10 @@ bool PerformInstall(WizardState& st) {
     // Create marker file so installed copy starts app directly instead of setup wizard
     std::wstring marker = targetDir + L"\\.featherwall_installed";
     HANDLE hMark = CreateFileW(marker.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_HIDDEN, nullptr);
-    if (hMark != INVALID_HANDLE_VALUE) {
+    if (hMark == INVALID_HANDLE_VALUE) {
+        st.errorMessage = "Could not mark the installation folder. Check its permissions and try again.";
+        return false;
+    } else {
         const char* tag = "FeatherWall Installed\n";
         DWORD written = 0;
         WriteFile(hMark, tag, static_cast<DWORD>(std::strlen(tag)), &written, nullptr);
@@ -155,15 +172,18 @@ bool PerformInstall(WizardState& st) {
             dstExe, L"--installed", GetStartMenuShortcutPathW(), L"FeatherWall Live Wallpaper");
     }
     SetRunAtStartup(st.runAtStartup, dstExe);
-    RegisterUninstallEntryW(targetDir, dstExe);
+    if (!RegisterUninstallEntryW(targetDir, dstExe)) {
+        st.errorMessage = "Windows could not register FeatherWall in Installed Apps. Please retry setup.";
+        return false;
+    }
 
     st.installedOk = true;
-    st.progress = 1.0f;
+    st.installedExe = dstExe;
     st.statusMessage = "FeatherWall has been installed successfully!";
     return true;
 }
 
-void LaunchInstalledExe(const std::wstring& exePath, const wchar_t* args) {
+bool LaunchInstalledExe(const std::wstring& exePath, const wchar_t* args) {
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
@@ -171,58 +191,144 @@ void LaunchInstalledExe(const std::wstring& exePath, const wchar_t* args) {
     if (CreateProcessW(exePath.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
+        return true;
     }
+    return false;
+}
+
+// Do not recursively delete an install or data directory. A user can select
+// a shared folder, and the portable fallback for settings is simply "data".
+void RemoveSavedData() {
+    const auto data = GetAppDataDirW();
+    const auto cache = GetLocalCacheDirW();
+    const auto thumbs = cache + L"\\thumbs";
+    DeleteFileW((data + L"\\config.json").c_str());
+    DeleteFileW((data + L"\\config.json.tmp").c_str());
+    WIN32_FIND_DATAW file{};
+    HANDLE files = FindFirstFileW((thumbs + L"\\wp_????????????????.bmp").c_str(), &file);
+    if (files != INVALID_HANDLE_VALUE) {
+        do {
+            const std::wstring name = file.cFileName;
+            if (name.size() == 23 && name.find_first_not_of(L"0123456789abcdef", 3) == 19 &&
+                !(file.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) {
+                DeleteFileW((thumbs + L"\\" + name).c_str());
+            }
+        } while (FindNextFileW(files, &file));
+        FindClose(files);
+    }
+    RemoveDirectoryW(thumbs.c_str());
+    RemoveDirectoryW(cache.c_str());
+    RemoveDirectoryW(data.c_str());
 }
 
 bool PerformUninstall(WizardState& st) {
-    std::wstring regLoc = GetRegisteredInstallLocationW();
-    std::wstring installDir = !regLoc.empty() ? regLoc : GetExeDirW();
-    std::wstring curExe = GetExePathW();
+    const auto registered = GetRegisteredInstallLocationW();
+    const auto dir = !registered.empty() ? registered :
+        (IsRunningFromInstallDir() ? GetExeDirW() : GetDefaultInstallDirW());
+    const auto exe = dir + L"\\FeatherWall.exe";
+    const auto marker = dir + L"\\.featherwall_installed";
+    if (registered.empty() && GetFileAttributesW(marker.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        st.errorMessage = "No FeatherWall installation was found.";
+        return false;
+    }
 
     StopRunningFeatherWallInstance();
-
-    SetRunAtStartup(false);
-    UnregisterUninstallEntryW();
-
-    std::wstring deskLnk = GetDesktopShortcutPathW();
-    if (!deskLnk.empty()) DeleteFileW(deskLnk.c_str());
-    std::wstring menuLnk = GetStartMenuShortcutPathW();
-    if (!menuLnk.empty()) DeleteFileW(menuLnk.c_str());
-
-    if (st.removeUserData) {
-        auto delDir = [](const std::wstring& dir) {
-            SHFILEOPSTRUCTW op{};
-            std::wstring from = dir + L'\0';
-            op.wFunc = FO_DELETE;
-            op.pFrom = from.c_str();
-            op.fFlags = FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT;
-            SHFileOperationW(&op);
-        };
-        delDir(GetAppDataDirW());
-        delDir(GetLocalCacheDirW());
-    }
-
-    std::wstring marker = installDir + L"\\.featherwall_installed";
-    DeleteFileW(marker.c_str());
-
-    // Schedule clean self-removal of install directory after wizard exits
-    if (EqualsIgnoreCaseW(NormalizePathW(GetExeDirW()), NormalizePathW(installDir))) {
-        std::wstring cmd = L"cmd.exe /C timeout /T 2 /NOBREAK >nul & del /F /Q \"" + curExe +
-                             L"\" & rmdir /S /Q \"" + installDir + L"\"";
-        STARTUPINFOW si{};
-        si.cb = sizeof(si);
-        si.dwFlags = STARTF_USESHOWWINDOW;
-        si.wShowWindow = SW_HIDE;
-        PROCESS_INFORMATION pi{};
-        if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-            CloseHandle(pi.hThread);
-            CloseHandle(pi.hProcess);
+    const bool self = EqualsIgnoreCaseW(GetExePathW(), exe);
+    if (!self && !DeleteFileW(exe.c_str())) {
+        const DWORD error = GetLastError();
+        if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) {
+            st.errorMessage = "Could not remove FeatherWall.exe. Close the app and try again.";
+            return false;
         }
     }
+    SetRunAtStartup(false);
+    UnregisterUninstallEntryW();
+    DeleteFileW(GetDesktopShortcutPathW().c_str());
+    DeleteFileW(GetStartMenuShortcutPathW().c_str());
+    if (st.removeUserData) RemoveSavedData();
+    DeleteFileW(marker.c_str());
+    if (!self) RemoveDirectoryW(dir.c_str());
+    else st.removeOnExit = true;
 
     st.installedOk = true;
-    st.statusMessage = "FeatherWall has been uninstalled cleanly.";
+    st.statusMessage = self ? "Close setup to finish uninstalling FeatherWall." : "FeatherWall has been uninstalled.";
     return true;
+}
+
+// The running executable remains locked while the completion page is open.
+// Pass its exact path as data, never as part of the command string.
+bool ScheduleSelfRemoval() {
+    wchar_t system[MAX_PATH]{};
+    const UINT n = GetSystemDirectoryW(system, MAX_PATH);
+    if (!n || n >= MAX_PATH) return false;
+    const std::wstring shell = std::wstring(system) + L"\\cmd.exe";
+    const auto exe = GetExePathW();
+    if (exe.empty()) return false;
+    if (!SetEnvironmentVariableW(L"FeatherWallSetupExe", exe.c_str()) ||
+        !SetEnvironmentVariableW(L"FeatherWallSetupDir", GetExeDirW().c_str())) return false;
+    // Wait briefly for the process to release its executable before deletion.
+    std::wstring cmd = LR"(cmd.exe /D /V:OFF /C ping.exe -n 2 127.0.0.1 >nul )"
+                       LR"(& del /Q "%FeatherWallSetupExe%" & rd "%FeatherWallSetupDir%")";
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(shell.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                        nullptr, system, &si, &pi)) return false;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+
+void HandleWizardAction(WizardState& st, WizardAction action, float scale) {
+    switch (action) {
+        case WizardAction::Theme: {
+            st.darkMode = !st.darkMode;
+            ApplyModernTheme(st.darkMode, 0.22f, 0.58f, 0.98f, scale);
+            BOOL dark = st.darkMode ? TRUE : FALSE;
+            DwmSetWindowAttribute(st.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+            return;
+        }
+        case WizardAction::Browse: {
+            std::string folder = PickFolderOutOfProcess();
+            if (folder.empty()) return;
+            folder += "\\FeatherWall";
+            if (folder.size() >= sizeof(st.installDirUtf8)) {
+                st.errorMessage = "Choose a shorter folder path.";
+                break;
+            }
+            st.errorMessage.clear();
+            std::snprintf(st.installDirUtf8, sizeof(st.installDirUtf8), "%s", folder.c_str());
+            return;
+        }
+        case WizardAction::Install:
+            PerformInstall(st);
+            break;
+        case WizardAction::Launch:
+            // Editing the proposed update location must not redirect Launch app.
+            if (LaunchInstalledExe(st.installedExe, L"--installed")) st.done = true;
+            else st.errorMessage = st.installedOk ? "Could not open FeatherWall. Try again or close setup."
+                                                  : "Could not open the installed app. Try reinstalling FeatherWall.";
+            break;
+        case WizardAction::Portable:
+            st.outcome = WizardOutcome::RunPortable;
+            st.done = true;
+            break;
+        case WizardAction::ShowUninstall:
+            st.isUninstall = true;
+            st.errorMessage.clear();
+            SetWindowTextW(st.hwnd, L"FeatherWall Uninstall");
+            break;
+        case WizardAction::Uninstall:
+            st.errorMessage.clear();
+            PerformUninstall(st);
+            break;
+        case WizardAction::Close:
+            st.done = true;
+            break;
+        case WizardAction::None:
+            return;
+    }
+    st.resetScroll = true;
 }
 
 int RunWizardWindow(WizardState& st) {
@@ -244,24 +350,27 @@ int RunWizardWindow(WizardState& st) {
     wc.lpszClassName = L"FeatherWallSetupWnd";
     RegisterClassExW(&wc);
 
-    int w = 660, h = 480;
-    RECT wr{0, 0, w, h};
-    AdjustWindowRect(&wr, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE);
-    int sx = GetSystemMetrics(SM_CXSCREEN);
-    int sy = GetSystemMetrics(SM_CYSCREEN);
-    int wx = std::max<int>(40, static_cast<int>(sx - (wr.right - wr.left)) / 2);
-    int wy = std::max<int>(40, static_cast<int>(sy - (wr.bottom - wr.top)) / 2);
-
-    st.hwnd = CreateWindowExW(
-        0,
-        wc.lpszClassName,
-        st.isUninstall ? L"FeatherWall Uninstall" : L"FeatherWall Setup",
-        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-        wx, wy,
-        wr.right - wr.left,
-        wr.bottom - wr.top,
-        nullptr, nullptr, hInst, nullptr);
-    if (!st.hwnd) return 0;
+    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    MONITORINFO monitor{sizeof(MONITORINFO)};
+    HMONITOR primary = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    if (!GetMonitorInfoW(primary, &monitor))
+        monitor.rcWork = {0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+    const RECT& work = monitor.rcWork;
+    const float dpi = ImGui_ImplWin32_GetDpiScaleForMonitor(primary);
+    RECT wr{0, 0, LONG(660 * dpi), LONG((st.isUninstall ? 310 : 480) * dpi)};
+    AdjustWindowRect(&wr, style, FALSE);
+    const LONG w = std::min(wr.right - wr.left, work.right - work.left);
+    const LONG h = std::min(wr.bottom - wr.top, work.bottom - work.top);
+    st.hwnd = CreateWindowExW(0, wc.lpszClassName,
+        st.isUninstall ? L"FeatherWall Uninstall" : L"FeatherWall Setup", style,
+        work.left + (work.right - work.left - w) / 2,
+        work.top + (work.bottom - work.top - h) / 2,
+        w, h, nullptr, nullptr, hInst, nullptr);
+    if (!st.hwnd) {
+        g_wiz = nullptr;
+        UnregisterClassW(wc.lpszClassName, hInst);
+        return 0;
+    }
 
     BOOL dark = st.darkMode ? TRUE : FALSE;
     DwmSetWindowAttribute(st.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
@@ -303,8 +412,7 @@ int RunWizardWindow(WizardState& st) {
     }
 
     DXGI_SWAP_CHAIN_DESC1 scd{};
-    scd.Width = static_cast<UINT>(w);
-    scd.Height = static_cast<UINT>(h);
+    // Zero dimensions use the actual client area, excluding the Windows title bar.
     scd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     scd.SampleDesc.Count = 1;
     scd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
@@ -324,6 +432,7 @@ int RunWizardWindow(WizardState& st) {
     if (SUCCEEDED(st.swapChain->GetBuffer(0, IID_PPV_ARGS(bb.Put()))) && bb) {
         st.device->CreateRenderTargetView(bb.Get(), nullptr, st.rtv.Put());
     }
+    bb.Reset(); // ResizeBuffers requires all direct references to be released.
     if (!st.rtv) {
         st.swapChain.Reset();
         DestroyWindow(st.hwnd);
@@ -336,7 +445,14 @@ int RunWizardWindow(WizardState& st) {
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
-    LoadModernFonts(io, st.dpiScale, st.fonts);
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    auto clientScale = [&]() {
+        RECT client{};
+        GetClientRect(st.hwnd, &client);
+        return WizardScale(st.dpiScale, float(client.right), float(client.bottom));
+    };
+    float scale = clientScale();
+    LoadModernFonts(io, scale, st.fonts);
     ImGui_ImplWin32_Init(st.hwnd);
     ImGui_ImplDX11_Init(st.device.Get(), st.context.Get());
     if (!ImGui_ImplDX11_CreateDeviceObjects()) {
@@ -352,7 +468,7 @@ int RunWizardWindow(WizardState& st) {
         g_wiz = nullptr;
         return static_cast<int>(WizardOutcome::RunPortable);
     }
-    ApplyModernTheme(st.darkMode, 0.22f, 0.58f, 0.98f, st.dpiScale);
+    ApplyModernTheme(st.darkMode, 0.22f, 0.58f, 0.98f, scale);
 
     ShowWindow(st.hwnd, SW_SHOW);
     UpdateWindow(st.hwnd);
@@ -370,8 +486,18 @@ int RunWizardWindow(WizardState& st) {
         }
         if (st.done) break;
 
-        if (st.dirty || warmup > 0) {
+        if (!IsIconic(st.hwnd) && (st.dirty || warmup > 0)) {
+            // ImGui may deliver a quick press and release on successive frames.
+            if (st.dirty) warmup = 3;
             st.dirty = false;
+            if (st.rebuildFonts || scale != clientScale()) {
+                st.rebuildFonts = false;
+                scale = clientScale();
+                ImGui_ImplDX11_InvalidateDeviceObjects();
+                io.Fonts->Clear();
+                LoadModernFonts(io, scale, st.fonts);
+                ApplyModernTheme(st.darkMode, 0.22f, 0.58f, 0.98f, scale);
+            }
             if (warmup > 0) --warmup;
 
             ThemeColors th = GetThemeColors(st.darkMode, 0.22f, 0.58f, 0.98f);
@@ -380,181 +506,7 @@ int RunWizardWindow(WizardState& st) {
             ImGui_ImplWin32_NewFrame();
             ImGui::NewFrame();
 
-            const ImGuiViewport* vp = ImGui::GetMainViewport();
-            ImGui::SetNextWindowPos(vp->WorkPos);
-            ImGui::SetNextWindowSize(vp->WorkSize);
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(28 * st.dpiScale, 24 * st.dpiScale));
-            ImGui::Begin("##SetupRoot", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize);
-
-            // Header with Feather Logo & Theme Toggle
-            ImVec2 logoPos = ImGui::GetCursorScreenPos();
-            float logoSize = 46.0f * st.dpiScale;
-            DrawFeatherLogo(ImGui::GetWindowDrawList(), ImVec2(logoPos.x + logoSize * 0.5f, logoPos.y + logoSize * 0.5f), logoSize, th);
-            ImGui::Dummy(ImVec2(logoSize + 10 * st.dpiScale, logoSize));
-            ImGui::SameLine();
-            ImGui::BeginGroup();
-            if (st.fonts.title) ImGui::PushFont(st.fonts.title);
-            ImGui::TextColored(th.textPrimary, "%s", st.isUninstall ? "Uninstall FeatherWall" : "FeatherWall Setup");
-            if (st.fonts.title) ImGui::PopFont();
-            if (st.fonts.caption) ImGui::PushFont(st.fonts.caption);
-            ImGui::TextColored(th.textMuted, "Ultra-light live wallpaper engine (< 50 MB RAM)");
-            if (st.fonts.caption) ImGui::PopFont();
-            ImGui::EndGroup();
-
-            // Theme toggle button top-right
-            ImGui::SameLine(vp->WorkSize.x - 86 * st.dpiScale);
-            if (ImGui::Button(st.darkMode ? "Light" : "Dark", ImVec2(58 * st.dpiScale, 30 * st.dpiScale))) {
-                st.darkMode = !st.darkMode;
-                ApplyModernTheme(st.darkMode, 0.22f, 0.58f, 0.98f, st.dpiScale);
-                BOOL dm = st.darkMode ? TRUE : FALSE;
-                DwmSetWindowAttribute(st.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dm, sizeof(dm));
-                st.dirty = true;
-            }
-
-            ImGui::Spacing();
-            ImGui::Separator();
-            ImGui::Spacing();
-
-            if (st.isUninstall) {
-                if (!st.installedOk) {
-                    ImGui::TextWrapped("This will remove FeatherWall shortcuts, startup configuration, and Windows Installed Apps registration.");
-                    ImGui::Spacing();
-                    ImGui::Checkbox("Also remove saved wallpaper library and settings", &st.removeUserData);
-                    if (!st.errorMessage.empty()) {
-                        ImGui::Spacing();
-                        ImGui::TextColored(th.danger, "%s", st.errorMessage.c_str());
-                    }
-                    ImGui::SetCursorPosY(vp->WorkSize.y - 60 * st.dpiScale);
-                    ImGui::PushStyleColor(ImGuiCol_Button, th.danger);
-                    ImGui::PushStyleColor(ImGuiCol_Text, th.accentText);
-                    if (ImGui::Button("Uninstall FeatherWall", ImVec2(190 * st.dpiScale, 36 * st.dpiScale))) {
-                        PerformUninstall(st);
-                        st.dirty = true;
-                    }
-                    ImGui::PopStyleColor(2);
-                    ImGui::SameLine();
-                    if (ImGui::Button("Cancel", ImVec2(100 * st.dpiScale, 36 * st.dpiScale))) {
-                        st.done = true;
-                    }
-                } else {
-                    ImGui::TextColored(th.success, "%s", st.statusMessage.c_str());
-                    ImGui::SetCursorPosY(vp->WorkSize.y - 60 * st.dpiScale);
-                    ImGui::PushStyleColor(ImGuiCol_Button, th.accent);
-                    ImGui::PushStyleColor(ImGuiCol_Text, th.accentText);
-                    if (ImGui::Button("Close", ImVec2(120 * st.dpiScale, 36 * st.dpiScale))) {
-                        st.done = true;
-                    }
-                    ImGui::PopStyleColor(2);
-                }
-            } else if (!st.installedOk) {
-                if (st.alreadyInstalled) {
-                    ImGui::PushStyleColor(ImGuiCol_ChildBg, th.sidebar);
-                    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14 * st.dpiScale, 10 * st.dpiScale));
-                    ImGui::BeginChild("##AlreadyNote", ImVec2(0, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar);
-                    ImGui::TextColored(th.accent, "FeatherWall is already installed on this PC.");
-                    if (st.fonts.caption) ImGui::PushFont(st.fonts.caption);
-                    ImGui::TextColored(th.textMuted, "You can update/reinstall, launch the installed app, or run portable.");
-                    if (st.fonts.caption) ImGui::PopFont();
-                    ImGui::EndChild();
-                    ImGui::PopStyleVar();
-                    ImGui::PopStyleColor();
-                    ImGui::Spacing();
-                }
-
-                if (st.fonts.semibold) ImGui::PushFont(st.fonts.semibold);
-                ImGui::Text("Install Location");
-                if (st.fonts.semibold) ImGui::PopFont();
-                ImGui::SetNextItemWidth(vp->WorkSize.x - 165 * st.dpiScale);
-                ImGui::InputText("##InstDir", st.installDirUtf8, sizeof(st.installDirUtf8));
-                ImGui::SameLine();
-                if (ImGui::Button("Browse...", ImVec2(96 * st.dpiScale, 0))) {
-                    std::string chosen = PickFolderOutOfProcess();
-                    if (!chosen.empty()) {
-                        std::string full = chosen + "\\FeatherWall";
-                        std::snprintf(st.installDirUtf8, sizeof(st.installDirUtf8), "%s", full.c_str());
-                    }
-                }
-
-                ImGui::Spacing();
-                if (st.fonts.semibold) ImGui::PushFont(st.fonts.semibold);
-                ImGui::Text("Installation Options");
-                if (st.fonts.semibold) ImGui::PopFont();
-                ImGui::Checkbox("Create Desktop shortcut", &st.createDesktopShortcut);
-                ImGui::Checkbox("Add Start Menu shortcut", &st.createStartMenuShortcut);
-                ImGui::Checkbox("Start FeatherWall automatically with Windows", &st.runAtStartup);
-                ImGui::Checkbox("Launch FeatherWall after setup completes", &st.launchAfterInstall);
-
-                if (!st.errorMessage.empty()) {
-                    ImGui::Spacing();
-                    ImGui::TextColored(th.danger, "%s", st.errorMessage.c_str());
-                }
-
-                ImGui::SetCursorPosY(vp->WorkSize.y - 60 * st.dpiScale);
-                ImGui::PushStyleColor(ImGuiCol_Button, th.accent);
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, th.accentHover);
-                ImGui::PushStyleColor(ImGuiCol_Text, th.accentText);
-                const char* installLabel = st.alreadyInstalled ? "Update / Reinstall" : "Install FeatherWall";
-                if (ImGui::Button(installLabel, ImVec2(175 * st.dpiScale, 36 * st.dpiScale))) {
-                    PerformInstall(st);
-                    st.dirty = true;
-                }
-                ImGui::PopStyleColor(3);
-
-                if (st.alreadyInstalled) {
-                    ImGui::SameLine();
-                    if (ImGui::Button("Launch Installed", ImVec2(145 * st.dpiScale, 36 * st.dpiScale))) {
-                        std::wstring instExe = NormalizePathW(Utf8ToWide(st.installDirUtf8)) + L"\\FeatherWall.exe";
-                        if (GetFileAttributesW(instExe.c_str()) == INVALID_FILE_ATTRIBUTES) {
-                            instExe = GetDefaultInstallDirW() + L"\\FeatherWall.exe";
-                        }
-                        LaunchInstalledExe(instExe, L"--installed");
-                        st.outcome = WizardOutcome::ExitProcess;
-                        st.done = true;
-                    }
-                    ImGui::SameLine();
-                    if (ImGui::Button("Uninstall", ImVec2(95 * st.dpiScale, 36 * st.dpiScale))) {
-                        st.isUninstall = true;
-                        st.dirty = true;
-                    }
-                } else {
-                    ImGui::SameLine();
-                    if (ImGui::Button("Run Portable", ImVec2(125 * st.dpiScale, 36 * st.dpiScale))) {
-                        st.outcome = WizardOutcome::RunPortable;
-                        st.done = true;
-                    }
-                }
-
-                ImGui::SameLine();
-                if (ImGui::Button("Cancel", ImVec2(90 * st.dpiScale, 36 * st.dpiScale))) {
-                    st.outcome = WizardOutcome::ExitProcess;
-                    st.done = true;
-                }
-            } else {
-                ImGui::Spacing();
-                if (st.fonts.semibold) ImGui::PushFont(st.fonts.semibold);
-                ImGui::TextColored(th.success, "%s", st.statusMessage.c_str());
-                if (st.fonts.semibold) ImGui::PopFont();
-                ImGui::Spacing();
-                ImGui::Text("Installed to: %s", st.installDirUtf8);
-                ImGui::Spacing();
-                ImGui::TextColored(th.textMuted, "You can manage or uninstall FeatherWall anytime from Windows Settings > Apps.");
-
-                ImGui::SetCursorPosY(vp->WorkSize.y - 60 * st.dpiScale);
-                ImGui::PushStyleColor(ImGuiCol_Button, th.accent);
-                ImGui::PushStyleColor(ImGuiCol_Text, th.accentText);
-                if (ImGui::Button(st.launchAfterInstall ? "Finish & Launch" : "Finish", ImVec2(165 * st.dpiScale, 36 * st.dpiScale))) {
-                    if (st.launchAfterInstall) {
-                        std::wstring exe = NormalizePathW(Utf8ToWide(st.installDirUtf8)) + L"\\FeatherWall.exe";
-                        LaunchInstalledExe(exe, L"--installed");
-                    }
-                    st.outcome = WizardOutcome::ExitProcess;
-                    st.done = true;
-                }
-                ImGui::PopStyleColor(2);
-            }
-
-            ImGui::End();
-            ImGui::PopStyleVar();
+            const WizardAction action = DrawWizard(st, st.fonts, th, scale);
             ImGui::Render();
 
             if (st.rtv) {
@@ -564,6 +516,10 @@ int RunWizardWindow(WizardState& st) {
                 st.context->ClearRenderTargetView(rtv, clear);
                 ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
                 st.swapChain->Present(1, 0);
+            }
+            if (action != WizardAction::None) {
+                HandleWizardAction(st, action, scale);
+                st.dirty = true;
             }
             continue;
         }
@@ -580,6 +536,10 @@ int RunWizardWindow(WizardState& st) {
     DestroyWindow(st.hwnd);
     UnregisterClassW(wc.lpszClassName, hInst);
     g_wiz = nullptr;
+    if (st.removeOnExit && !ScheduleSelfRemoval()) {
+        MessageBoxW(nullptr, L"Windows could not remove FeatherWall.exe. Delete it manually after closing setup.",
+                    L"FeatherWall Uninstall", MB_OK | MB_ICONWARNING);
+    }
     return static_cast<int>(st.outcome);
 }
 
@@ -590,12 +550,16 @@ WizardOutcome RunInstallSetupWizard(bool defaultDarkMode) {
     st.isUninstall = false;
     st.darkMode = defaultDarkMode;
     std::wstring existingLoc = GetRegisteredInstallLocationW();
-    std::wstring defDir = !existingLoc.empty() ? existingLoc : GetDefaultInstallDirW();
+    std::wstring defDir = !existingLoc.empty() ? existingLoc :
+        (IsRunningFromInstallDir() ? GetExeDirW() : GetDefaultInstallDirW());
     std::string utf8 = WideToUtf8(defDir);
     std::snprintf(st.installDirUtf8, sizeof(st.installDirUtf8), "%s", utf8.c_str());
 
     std::wstring checkExe = defDir + L"\\FeatherWall.exe";
-    st.alreadyInstalled = (!existingLoc.empty()) || (GetFileAttributesW(checkExe.c_str()) != INVALID_FILE_ATTRIBUTES);
+    st.installedExe = checkExe;
+    st.runAtStartup = IsRunAtStartupEnabled();
+    st.alreadyInstalled = !existingLoc.empty() ||
+        GetFileAttributesW((defDir + L"\\.featherwall_installed").c_str()) != INVALID_FILE_ATTRIBUTES;
 
     RunWizardWindow(st);
     return st.outcome;

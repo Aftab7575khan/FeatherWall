@@ -2,6 +2,7 @@
 
 #ifdef _WIN32
 #include "../core/WinUtils.hpp"
+#endif
 #include "imgui.h"
 #include "imgui_internal.h"
 #include <algorithm>
@@ -17,6 +18,7 @@ struct FontSet {
     ImFont* caption = nullptr;
 };
 
+#ifdef _WIN32
 inline void LoadModernFonts(ImGuiIO& io, float totalScale, FontSet& out) {
     out = FontSet{};
     wchar_t winDir[MAX_PATH]{};
@@ -69,6 +71,8 @@ inline void LoadModernFonts(ImGuiIO& io, float totalScale, FontSet& out) {
     if (!out.caption) out.caption = out.body;
     io.FontDefault = out.body;
 }
+
+#endif
 
 struct ThemeColors {
     ImVec4 canvas;
@@ -283,4 +287,3 @@ inline bool ModernSliderFloat(const char* label, float* v, float vmin, float vma
 }
 
 } // namespace luminawall
-#endif
