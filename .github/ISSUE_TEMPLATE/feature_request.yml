@@ -1,0 +1,17 @@
+name: Feature Request
+description: Suggest an improvement while keeping FeatherWall fast and under 50 MB RAM.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Describe the feature
+      description: What would you like FeatherWall to do?
+    validations:
+      required: true
+  - type: textarea
+    id: performance-impact
+    attributes:
+      label: Performance / RAM Considerations
+      description: Any thoughts on how this impacts memory footprint, GPU decode, or idle CPU?

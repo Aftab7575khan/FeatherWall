@@ -1,0 +1,27 @@
+# Build directories and compiled artifacts
+build/
+dist/
+out/
+cmake-build-*/
+*.o
+*.obj
+*.res
+*.pdb
+*.ilk
+*.exe
+*.dll
+*.lib
+*.exp
+
+# IDE & editor files
+.vs/
+.vscode/
+*.user
+*.suo
+*.sln
+*.vcxproj*
+
+# OS & test scratch
+Thumbs.db
+.DS_Store
+tests/tmp/

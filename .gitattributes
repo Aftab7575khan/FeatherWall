@@ -1,0 +1,16 @@
+* text=auto
+
+# Keep shell scripts LF for Linux cross-compilation & CI
+*.sh text eol=lf
+
+# Keep Windows batch scripts and resource/manifest files CRLF
+*.bat text eol=crlf
+*.rc text eol=crlf
+*.manifest text eol=crlf
+
+# Binary files
+*.ico binary
+*.png binary
+*.bmp binary
+*.exe binary
+*.zip binary
